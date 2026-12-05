@@ -281,6 +281,24 @@ _RETRO_ATTR_KEY_RE = re.compile(
 _RETRO_ATTR_VALUE_KEYS = ("val", "value", "name", "label")
 
 
+async def _run_ffmpeg(args: list[str]) -> tuple[int | None, bytes]:
+    """Run ffmpeg with a time limit; a cancelled or expired job does not leave it running."""
+    proc = await asyncio.create_subprocess_exec(
+        *args,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=FRAME_EXTRACT_TIMEOUT_S)
+    except BaseException:
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(proc.wait(), timeout=5)
+        raise
+    return proc.returncode, stderr
+
+
 class MediaFetchError(RuntimeError):
     """Non-200 response from Protect's media/callback host, carrying the HTTP status."""
 
@@ -3005,27 +3023,65 @@ class WorkerService:
                     *(["-q:v", "3"] if self.faces_active else []),
                     str(dst),
                 ]
-                proc = await asyncio.create_subprocess_exec(
-                    *args,
-                    stdout=asyncio.subprocess.DEVNULL,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-                try:
-                    _, stderr = await asyncio.wait_for(
-                        proc.communicate(), timeout=FRAME_EXTRACT_TIMEOUT_S
-                    )
-                except BaseException:
-                    # A cancelled or expired job must not leave ffmpeg decoding in the background.
-                    with contextlib.suppress(ProcessLookupError):
-                        proc.kill()
-                    with contextlib.suppress(Exception):
-                        await asyncio.wait_for(proc.wait(), timeout=5)
-                    raise
-                if proc.returncode == 0 and dst.is_file() and dst.stat().st_size > 0:
+                returncode, stderr = await _run_ffmpeg(args)
+                if returncode == 0 and dst.is_file() and dst.stat().st_size > 0:
                     return dst.read_bytes()
                 if attempt == 1:
                     raise RuntimeError(f"ffmpeg frame extract failed: {stderr.decode('utf-8', 'ignore')[:200]}")
         raise RuntimeError("ffmpeg produced no frame")
+
+    async def _extract_frames(self, mp4_bytes: bytes, offsets: Mapping[int, float]) -> dict[int, bytes]:
+        """Decode the frames at several offsets (keyed like ``offsets``) in one ffmpeg pass.
+
+        Each ``_extract_frame`` call seeks and decodes from the preceding keyframe again, so
+        three caption frames and a few thumbnails decode much of the clip several times over.
+        One pass decodes it once. If the pass does not yield exactly one frame per offset (two
+        offsets inside one frame interval, an offset past the end), each frame is decoded on
+        its own as before.
+        """
+        lead_s = getattr(mp4_bytes, "lead_s", 0.0)
+        times = {key: round(max(0.0, offset + lead_s), 3) for key, offset in offsets.items()}
+        targets = sorted(set(times.values()))
+        if len(targets) > 1:
+            frames = await self._decode_frames_once(mp4_bytes, targets)
+            if frames is not None:
+                by_time = dict(zip(targets, frames, strict=True))
+                return {key: by_time[t] for key, t in times.items()}
+        return {key: await self._extract_frame(mp4_bytes, offset) for key, offset in offsets.items()}
+
+    async def _decode_frames_once(self, mp4_bytes: bytes, targets: list[float]) -> list[bytes] | None:
+        start = targets[0]
+        # The first frame at or after each target, the same frame an accurate -ss seek gives.
+        select = "+".join(
+            f"gte(t\\,{t - start:.3f})*(isnan(prev_selected_t)+lt(prev_selected_t\\,{t - start:.3f}))"
+            for t in targets
+        )
+        with tempfile.TemporaryDirectory(prefix="keystone-vid-") as tmpdir:
+            src = Path(tmpdir) / "clip.mp4"
+            src.write_bytes(mp4_bytes)
+            args = [
+                self.config.ffmpeg_path, "-nostdin", "-hide_banner", "-loglevel", "error",
+                "-f", "mp4", "-ss", f"{start:.3f}", "-i", str(src), "-an",
+                "-vf", f"select={select},{self._frame_scale_filter()}",
+                "-fps_mode", "passthrough", "-frames:v", str(len(targets)),
+                "-c:v", "mjpeg", "-pix_fmt", "yuvj420p",
+                # Set explicitly: without it the encoder's rate control would give later frames
+                # of a sequence a different quality than a single extracted frame.
+                "-q:v", "3" if self.faces_active else "5",
+                "-f", "image2", str(Path(tmpdir) / "f%03d.jpg"),
+            ]
+            try:
+                returncode, stderr = await _run_ffmpeg(args)
+            except OSError as exc:
+                returncode, stderr = None, str(exc).encode()
+            paths = sorted(Path(tmpdir).glob("f*.jpg"))
+            if returncode != 0 or len(paths) != len(targets):
+                LOG.debug(
+                    "Single-pass frame extract gave %d of %d frames (rc=%s %s); decoding each",
+                    len(paths), len(targets), returncode, stderr.decode("utf-8", "ignore")[:200],
+                )
+                return None
+            return [path.read_bytes() for path in paths]
 
     def _select_index_targets(
         self, body: dict[str, Any], start_ms: int, end_ms: int
@@ -3469,15 +3525,21 @@ class WorkerService:
             moments, clip_start, clip_end, max_frames, bracket_ms=bracket_ms
         )
 
-        frame_cache: dict[int, bytes] = {}
-        for ts in chosen:
-            frame_cache[ts] = await self._extract_frame(mp4_bytes, (ts - clip_start) / 1000.0)
+        targets = (
+            self._select_index_targets(body, clip_start, clip_end)
+            if self.config.embeddings.enabled
+            else []
+        )
+        # The caption frames and the thumbnail timestamps CLIP indexes, decoded in one pass.
+        wanted = {*chosen, *(target[1] for target in targets)}
+        frame_cache: dict[int, bytes] = await self._extract_frames(
+            mp4_bytes, {ts: (ts - clip_start) / 1000.0 for ts in wanted}
+        )
         vlm_frames = [frame_cache[ts] for ts in chosen]
         vlm_offsets = [(ts - clip_start) / 1000.0 for ts in chosen]
 
         # Precompute CLIP crop embeddings before VLM so they can both corroborate
         # cross-camera context and be reused verbatim for Find Anything indexing.
-        targets: list[tuple[int, int, tuple[float, float, float, float], str | None, str, float]] = []
         by_ts: dict[int, list[tuple[int, tuple[float, float, float, float], str | None, str, float]]] = {}
         clip_vectors_by_ts: dict[int, list[list[float]]] = {}
         query_embeddings: list[tuple[str | None, list[float]]] = []
@@ -3486,7 +3548,6 @@ class WorkerService:
         clip_embed_ms = 0
 
         if self.config.embeddings.enabled:
-            targets = self._select_index_targets(body, clip_start, clip_end)
             for tracker, ts, region, kind, mode, conf in targets:
                 by_ts.setdefault(ts, []).append((tracker, region, kind, mode, conf))
 

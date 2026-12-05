@@ -1,4 +1,6 @@
 import asyncio
+import shutil
+import subprocess
 import time
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
@@ -919,3 +921,38 @@ async def test_waiting_caption_leaves_worker_available_for_speech(worker):
         await asyncio.wait_for(worker._queue.join(), 1)
 
     assert order == ["first", "speech", "queued"]
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is required")
+@pytest.mark.parametrize("faces", [False, True])
+async def test_one_pass_frame_extraction_matches_per_frame(tmp_path, monkeypatch, faces):
+    clip = tmp_path / "clip.mp4"
+    subprocess.run(
+        ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=15:duration=6",
+         "-c:v", "libx264", "-g", "45", "-pix_fmt", "yuv420p", str(clip)],
+        check=True,
+    )
+    data = MediaClip(clip.read_bytes())
+    data.lead_s = 0.4  # Offsets count from the requested start, after the export's lead-in
+    service = WorkerService.__new__(WorkerService)
+    service.config = SimpleNamespace(ffmpeg_path="ffmpeg", faces=SimpleNamespace(frame_max_side=2560))
+    monkeypatch.setattr(WorkerService, "faces_active", property(lambda _self: faces))
+    offsets = {101: 0.5, 102: 2.25, 103: 2.75, 104: 4.9, 105: -1.0}
+
+    single = {key: await service._extract_frame(data, offset) for key, offset in offsets.items()}
+    passes = 0
+    decode_once = service._decode_frames_once
+
+    async def counted(*args):
+        nonlocal passes
+        passes += 1
+        return await decode_once(*args)
+
+    monkeypatch.setattr(service, "_decode_frames_once", counted)
+    assert await service._extract_frames(data, offsets) == single
+    assert passes == 1
+
+    # Offsets inside one frame interval, or past the end, fall back to one decode each.
+    fallback = {201: 1.0, 202: 1.01, 203: 30.0}
+    expected = {key: await service._extract_frame(data, offset) for key, offset in fallback.items()}
+    assert await service._extract_frames(data, fallback) == expected
