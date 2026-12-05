@@ -114,8 +114,8 @@ def test_unraid_template_variables():
         assert field.get("Required") == "false"
         assert not field.text
 
-    assert container.findtext("Repository") == "ghcr.io/seearms/keystone-aio:latest"
-    assert "ghcr.io/seearms/keystone-aio:latest-intel" in container.findtext("Overview", "")
+    assert container.findtext("Repository") == "ghcr.io/kwull/keystone-aio:latest"
+    assert "ghcr.io/kwull/keystone-aio:latest-intel" in container.findtext("Overview", "")
     assert not container.findall("./Config[@Type='Device']")
 
 
@@ -289,7 +289,10 @@ def test_aio_bundled_postgres_keeps_socket_url_and_ensures_role(aio_run):
     result = run(KEYSTONE_POSTGRES_HOST="")
     assert result.returncode == 0, result.stderr
     args = config_path.with_name("argv.log").read_text()
-    assert "--reuid=postgres --regid=postgres --init-groups -- postgres -D" in args
+    assert (
+        "--reuid=postgres --regid=postgres --init-groups --no-new-privs --bounding-set=-all -- postgres -D"
+        in args
+    )
     assert "psql -h /run/postgresql -v ON_ERROR_STOP=1 -qtA -v keystone_roles_only=1 -f" in args
     assert "pg_forward" not in args
     assert config_path.with_name("admin-url.log").read_text() == "postgresql:///postgres?host=/run/postgresql"

@@ -3,10 +3,21 @@ services:
     # Prebuilt images come from GitHub Container Registry.
     # To build from a local checkout instead:
     #   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
-    image: ghcr.io/seearms/keystone-postgres:${KEYSTONE_IMAGE_TAG:-latest}
+    image: ghcr.io/kwull/keystone-postgres:${KEYSTONE_IMAGE_TAG:-latest}
     container_name: keystone-postgres
     network_mode: host
     restart: unless-stopped
+    # The entrypoint only needs to fix file ownership and switch to the postgres user.
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${KEYSTONE_PG_ADMIN_PASSWORD:?Set KEYSTONE_PG_ADMIN_PASSWORD in .env}
@@ -15,6 +26,9 @@ services:
       KEYSTONE_CONTROLLER_TRUSTED_PEERS: ${KEYSTONE_CONTROLLER_TRUSTED_PEERS:-}
     volumes:
       - ./pgdata:/var/lib/postgresql/data
+      # Keystone sets the password Protect rotates through this socket, as the limited
+      # keystone role. Only the two containers mount it.
+      - pgsocket:/var/run/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d unifi-protect"]
       interval: 5s
@@ -22,7 +36,7 @@ services:
       retries: 10
 
   keystone:
-    image: ghcr.io/seearms/keystone:${KEYSTONE_IMAGE_TAG:-latest}
+    image: ghcr.io/kwull/keystone:${KEYSTONE_IMAGE_TAG:-latest}
     container_name: keystone
     network_mode: host
     restart: unless-stopped
@@ -39,6 +53,7 @@ services:
     volumes:
       - ./state:/state
       - ./config.yaml:/config/config.yaml:ro
+      - pgsocket:/var/run/postgresql
     environment:
       KEYSTONE_CONFIG: /config/config.yaml
       KEYSTONE_STATE_DIR: /state
@@ -47,6 +62,9 @@ services:
       KEYSTONE_CONTROLLER_TRUSTED_PEERS: ${KEYSTONE_CONTROLLER_TRUSTED_PEERS:-}
       KEYSTONE_DEVICE_ADVERTISE_IP: ${KEYSTONE_DEVICE_ADVERTISE_IP:-}
       KEYSTONE_DEVICE_SYNC_POSTGRES_PASSWORD: "true"
-      # psql reads PGPASSWORD, so the password never has to be URL-encoded.
-      KEYSTONE_DEVICE_POSTGRES_ADMIN_URL: postgresql://postgres@127.0.0.1:5432/postgres
-      PGPASSWORD: ${KEYSTONE_PG_ADMIN_PASSWORD:?Set KEYSTONE_PG_ADMIN_PASSWORD in .env}
+      # The keystone role can only manage the unifi-protect role. Keystone never gets the
+      # postgres superuser password, so a compromised Keystone cannot run server commands.
+      KEYSTONE_DEVICE_POSTGRES_ADMIN_URL: postgresql:///postgres?host=/var/run/postgresql&user=keystone
+
+volumes:
+  pgsocket:

@@ -7,7 +7,11 @@ set -euo pipefail
 : "${KEYSTONE_CONTROLLER_HOST:?Set KEYSTONE_CONTROLLER_HOST to your UniFi Protect controller IP address.}"
 SOCKET_DIR=/run/postgresql
 
-as_postgres() { setpriv --reuid=postgres --regid=postgres --init-groups -- "$@"; }
+# PostgreSQL needs no capabilities; drop them so its children (COPY ... PROGRAM, should a
+# role ever get there) cannot regain any. Keystone keeps file capabilities for port 443.
+as_postgres() {
+  setpriv --reuid=postgres --regid=postgres --init-groups --no-new-privs --bounding-set=-all -- "$@"
+}
 pg() { as_postgres psql -h "$SOCKET_DIR" -v ON_ERROR_STOP=1 -qtA "$@"; }
 
 external_postgres=false
@@ -85,11 +89,13 @@ EOF
   fi
 
   # Rewritten on every start to pick up changes to the controller and trusted peers.
-  case "$KEYSTONE_CONTROLLER_HOST" in
-    */*) cidr=$KEYSTONE_CONTROLLER_HOST ;;
-    *:*) cidr=$KEYSTONE_CONTROLLER_HOST/128 ;;
-    *) cidr=$KEYSTONE_CONTROLLER_HOST/32 ;;
-  esac
+  # Same rules as trusted peers: an IP address or CIDR, never /0, nothing else in the line.
+  cidr=$(python3 -I -c 'import sys
+from keystone.peer_networks import parse_peer_network
+try:
+    print(parse_peer_network(sys.argv[1].strip()))
+except ValueError as exc:
+    sys.exit(f"ERROR: KEYSTONE_CONTROLLER_HOST: {exc}")' "$KEYSTONE_CONTROLLER_HOST")
   {
     cat <<EOF
 local   all             postgres                                peer

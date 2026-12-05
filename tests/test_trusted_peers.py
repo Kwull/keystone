@@ -210,6 +210,10 @@ def run_postgres_script(tmp_path):
         "chown": 'case "$2" in */pg_hba.conf) exit 71 ;; esac',
         "python3": 'exec "$TEST_PYTHON" "$@"',
         "docker-entrypoint.sh": 'printf "%s\\n" "$@"',
+        # The Compose entrypoint's role check on an existing cluster, as the postgres user.
+        "gosu": 'shift; exec "$@"',
+        "pg_ctl": 'echo "pg_ctl $*" >> "$TEST_LOG"',
+        "psql": 'echo "psql $*" >> "$TEST_LOG"',
     }.items():
         stub = bin_path / command
         stub.write_text(f"#!/bin/sh\n{body}\n")
@@ -235,6 +239,9 @@ def run_postgres_script(tmp_path):
                 "KEYSTONE_CONTROLLER_HOST": "192.0.2.10",
                 "KEYSTONE_CONTROLLER_IP": "192.0.2.10",
                 TRUSTED_PEERS_ENV: peers,
+                "KEYSTONE_PG_ACCESS_SCRIPT": str(REPO / "docker" / "init-protect-ssl.sh"),
+                "KEYSTONE_PG_ROLES_SQL": str(REPO / "docker" / "init-protect-db.sql"),
+                "TEST_LOG": str(tmp_path / "commands.log"),
             },
             capture_output=True,
             text=True,
@@ -267,11 +274,25 @@ def test_docker_trusted_peer_rules(run_postgres_script, script, success_code):
     assert hba.read_text().count("hostssl ") == 1
 
 
-def test_postgres_entrypoint_passes_server_args_after_validation(run_postgres_script):
-    run, _ = run_postgres_script
+def test_postgres_entrypoint_passes_server_args_after_validation(run_postgres_script, tmp_path):
+    run, hba = run_postgres_script
     result = run("postgres-entrypoint.sh", "198.51.100.1", "postgres", "-c", "port=5432")
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines() == ["postgres", "-c", "port=5432"]
+
+    # An existing cluster gets the current rules on every start, not only at initdb.
+    rules = hba.read_text()
+    assert "hostssl unifi-protect   unifi-protect   198.51.100.1/32" in rules
+    assert "local   postgres        keystone                                trust" in rules
+    assert "local   all             all" not in rules
+    assert rules.rstrip().endswith("::/0                    reject")
+    log = (tmp_path / "commands.log").read_text().splitlines()
+    assert [line.split()[0] for line in log] == ["pg_ctl", "psql", "pg_ctl"]
+    assert "listen_addresses=''" in log[0] and "keystone_roles_only=1" in log[1]
+
+    # A removed trusted peer loses access on the next start.
+    assert run("postgres-entrypoint.sh", "", "postgres").returncode == 0
+    assert "198.51.100.1" not in hba.read_text()
 
 
 @pytest.mark.parametrize(
@@ -284,4 +305,27 @@ def test_docker_rejects_invalid_trusted_peers_before_writing(run_postgres_script
     assert result.returncode == 1
     assert not result.stdout
     assert f"{TRUSTED_PEERS_ENV}: invalid entry" in result.stderr
+    assert hba.read_text() == "# existing pg_hba.conf\n"
+
+
+@pytest.mark.parametrize("controller", ["192.0.2.10/32 trust", "0.0.0.0/0", "protect.example"])
+def test_aio_rejects_a_controller_that_is_not_an_address(run_postgres_script, controller, tmp_path):
+    run, hba = run_postgres_script
+    result = subprocess.run(
+        ["bash", REPO / "docker" / "aio-entrypoint.sh"],
+        env={
+            "PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.defpath}",
+            "TEST_PYTHON": sys.executable,
+            "PGDATA": str(tmp_path / "pgdata"),
+            "KEYSTONE_STATE_DIR": str(tmp_path / "state"),
+            "KEYSTONE_CONFIG": str(tmp_path / "config.yaml"),
+            "KEYSTONE_CONTROLLER_HOST": controller,
+        },
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert "KEYSTONE_CONTROLLER_HOST" in result.stderr
     assert hba.read_text() == "# existing pg_hba.conf\n"
