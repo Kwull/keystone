@@ -309,7 +309,7 @@ async def extract_audio(
     max_seconds: float = 120.0,
     timeout: float = 60.0,
 ) -> np.ndarray:
-    """Decode the first audio stream of ``media`` (MP4/any ffmpeg input) to 16 kHz mono float32.
+    """Decode the first audio stream of ``media`` (an MP4/MOV container) to 16 kHz mono float32.
 
     Returns an empty array when the container has no audio stream. The subprocess is killed and
     reaped on timeout or cancellation.
@@ -327,6 +327,10 @@ async def extract_audio(
             "-hide_banner",
             "-loglevel",
             "error",
+            # Without a forced demuxer the bytes choose one: a DASH manifest in place of the
+            # clip makes ffmpeg open the URLs and local files it names.
+            "-f",
+            "mp4",
             "-i",
             str(src),
             "-map",
@@ -1078,7 +1082,9 @@ class OpenAICompatibleTranscriber:
         headers = {"Authorization": f"Bearer {self.config.api_key}"} if self.config.api_key else {}
         started = time.monotonic()
         try:
-            async with self._session.post(self.endpoint, data=form, headers=headers) as resp:
+            async with self._session.post(
+                self.endpoint, data=form, headers=headers, allow_redirects=False
+            ) as resp:
                 text = await resp.text()
                 if resp.status != 200:
                     raise RuntimeError(f"STT server HTTP {resp.status}: {text[:200]}")

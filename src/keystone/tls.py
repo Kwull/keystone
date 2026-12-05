@@ -181,6 +181,21 @@ def build_client_ssl_context(cert_path: Path, key_path: Path) -> ssl.SSLContext:
     return ctx
 
 
+async def read_limited(resp: aiohttp.ClientResponse, limit: int) -> bytes:
+    """Read a response body, giving up with ValueError once it exceeds ``limit`` bytes."""
+    too_large = ValueError(f"Response body exceeds the {limit}-byte limit")
+    if (resp.content_length or 0) > limit:
+        raise too_large
+    size = 0
+    chunks: list[bytes] = []
+    async for chunk in resp.content.iter_chunked(64 * 1024):
+        size += len(chunk)
+        if size > limit:
+            raise too_large
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 class PinnedTCPConnector(aiohttp.TCPConnector):
     """aiohttp connector that enforces an exact peer leaf SHA-256 fingerprint."""
 

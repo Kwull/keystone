@@ -39,6 +39,7 @@ from PIL import Image, ImageOps
 
 from .brand import USER_AGENT
 from .config import AccelerationConfig, FacesConfig
+from .imaging import open_image
 from .ort_runtime import create_onnx_session, session_provider_label
 from .text_utils import compile_names_pattern, find_mentioned_names, redact_names
 
@@ -644,7 +645,7 @@ def load_image(data: bytes | str | Path | Image.Image) -> Image.Image:
     if isinstance(data, Image.Image):
         img = data
     elif isinstance(data, (bytes, bytearray)):
-        img = Image.open(BytesIO(data))
+        img = open_image(bytes(data))
     else:
         img = Image.open(Path(data))
     img.load()

@@ -71,10 +71,12 @@ class EventNotifier:
                     timeout=aiohttp.ClientTimeout(total=10),
                     headers={"User-Agent": USER_AGENT},
                 )
+            # A redirect would carry webhook_headers, which can hold a token, to another host.
             async with self._session.post(
                 self.config.webhook_url,
                 json=payload,
                 headers=self.config.webhook_headers,
+                allow_redirects=False,
             ) as resp:
                 if resp.status >= 300:
                     LOG.warning("Webhook returned HTTP %d", resp.status)

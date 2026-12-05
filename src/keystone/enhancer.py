@@ -36,6 +36,7 @@ from PIL import Image, ImageFilter, ImageOps
 
 from .brand import USER_AGENT
 from .config import AccelerationConfig, EnhanceConfig
+from .imaging import open_image
 from .ort_runtime import OPENVINO_EP, create_onnx_session, session_provider_label
 
 LOG = logging.getLogger(__name__)
@@ -170,7 +171,7 @@ def decode_image(data: bytes) -> Image.Image:
         raise ValueError("Empty image payload")
     if len(data) > MAX_INPUT_BYTES:
         raise ValueError(f"Image payload too large ({len(data)} bytes)")
-    with Image.open(BytesIO(data)) as probe:
+    with open_image(data) as probe:
         w, h = probe.size
         if w * h > MAX_INPUT_PIXELS:
             raise ValueError(f"Image too large ({w}x{h})")

@@ -16,6 +16,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .brand import USER_AGENT
 from .config import VisionConfig
+from .imaging import open_image
 
 LOG = logging.getLogger(__name__)
 
@@ -105,7 +106,6 @@ _SUMMARY_JSON_SCHEMA: dict[str, Any] = {
     "required": ["description"],
 }
 
-_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 _THINK_RE = re.compile(r"<think>.*?(?:</think>|\Z)", re.IGNORECASE | re.DOTALL)
 
 
@@ -156,7 +156,7 @@ def build_focus_line(focus_objects: list[str] | None) -> str:
 
 def prepare_image_jpeg(image_bytes: bytes, max_side: int = 960, quality: int = 85) -> bytes:
     """Resize an image to fit within max_side x max_side and encode as RGB JPEG."""
-    with Image.open(BytesIO(image_bytes)) as img:
+    with open_image(image_bytes) as img:
         rgb = img.convert("RGB")
         if max(rgb.size) > max_side:
             rgb.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
@@ -187,7 +187,7 @@ def make_frame_strip(
     max_tile_w = max(16, int(tile_width))
     tiles: list[Image.Image] = []
     for raw in images:
-        with Image.open(BytesIO(raw)) as img:
+        with open_image(raw) as img:
             rgb = img.convert("RGB")
             w, h = rgb.size
             if w > max_tile_w:
@@ -231,9 +231,23 @@ def make_frame_strip(
     return out.getvalue()
 
 
+def _strip_fences(text: str) -> str:
+    """Drop the Markdown code fence around a model answer.
+
+    Plain string operations: a regex with a trailing ``\\s*```$`` rescans every whitespace run
+    and takes minutes on the event loop for a megabyte of spaces.
+    """
+    text = text.strip()
+    if text.startswith("```"):
+        text = text[3:]
+        if text[:4].lower() == "json":
+            text = text[4:]
+    return text.removesuffix("```").strip()
+
+
 def _strip_think_and_fences(text: str) -> str:
     """Drop ``<think>`` blocks and Markdown code fences around a model answer."""
-    return _FENCE_RE.sub("", _THINK_RE.sub("", text).strip()).strip()
+    return _strip_fences(_THINK_RE.sub("", text))
 
 
 def parse_vision_output(raw_text: str) -> VisionResult:
@@ -242,7 +256,7 @@ def parse_vision_output(raw_text: str) -> VisionResult:
     if not raw:
         raise ValueError("Vision model returned empty output")
 
-    cleaned = _FENCE_RE.sub("", raw).strip()
+    cleaned = _strip_fences(raw)
     try:
         direct = json.loads(cleaned)
     except ValueError:
@@ -735,7 +749,9 @@ class VisionClient:
         self, label: str, url: str, payload: dict[str, Any], headers: dict[str, str] | None = None
     ) -> dict[str, Any]:
         session = await self._get_session()
-        async with session.post(url, json=payload, headers=headers) as resp:
+        async with session.post(
+            url, json=payload, headers=headers, allow_redirects=False
+        ) as resp:
             self._check_auth(label, resp.status)
             if resp.status != 200:
                 body = (await resp.text())[:300]
@@ -748,7 +764,9 @@ class VisionClient:
         session = await self._get_session()
         fixes: list[str] = []
         while True:
-            async with session.post(url, json=payload, headers=headers) as resp:
+            async with session.post(
+                url, json=payload, headers=headers, allow_redirects=False
+            ) as resp:
                 self._check_auth("OpenAI-compatible", resp.status)
                 if resp.status == 200:
                     self._openai_fixes.setdefault(self.config.model, set()).update(fixes)

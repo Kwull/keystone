@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     from .config import AccelerationConfig, LprConfig
 
 from .enhancer import enhance_plate_crop, laplacian_variance
+from .imaging import open_image
 from .ort_runtime import create_onnx_session, session_provider_label
 
 LOG = logging.getLogger(__name__)
@@ -732,7 +733,7 @@ class LicensePlateRecognizer:
         """Detect + read plates inside each vehicle region (or the full frame when none)."""
         if not self.ready:
             raise RuntimeError("License plate recognizer is not prepared")
-        with Image.open(BytesIO(image_bytes)) as img:
+        with open_image(image_bytes) as img:
             frame = img.convert("RGB")
         fw, fh = frame.size
         if fw <= 1 or fh <= 1:

@@ -9,7 +9,6 @@ import math
 import time
 import urllib.request
 from collections.abc import Sequence
-from io import BytesIO
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -26,6 +25,7 @@ from .coreai_clip import (
     COREAI_PROVIDER,
     CoreAIVisionSession,
 )
+from .imaging import open_image
 from .ort_runtime import (
     CPU_EP,
     MIGRAPHX_EP,
@@ -57,6 +57,7 @@ CLIP_FILE_SHA256: dict[str, str] = {
     "onnx/vision_model_q4f16.onnx": "46c54f1fdabca466ed8f02967347d5070c8a05211f93f2e390140befc26c441f",
 }
 _CLIP_CONTEXT = 77
+_CLIP_MAX_ASPECT = 8  # Long side kept per unit of short side before the centre crop
 _CLIP_MEAN = np.array((0.48145466, 0.4578275, 0.40821073), dtype=np.float32)
 _CLIP_STD = np.array((0.26862954, 0.26130258, 0.27577711), dtype=np.float32)
 
@@ -147,6 +148,13 @@ def preprocess_clip_image(img: Image.Image) -> np.ndarray:
     """CLIP ViT-L/14 preprocessing: shortest side 224 bicubic, center crop, normalize CHW."""
     rgb = img.convert("RGB")
     w, h = rgb.size
+    # Only the centre square survives the crop below. Trim the ends of an extreme strip
+    # first: resized as is, a 1 x 20000 image would become a 224 x 4,480,000 one.
+    span = min(w, h) * _CLIP_MAX_ASPECT
+    if max(w, h) > span:
+        left, top = max(0, (w - span) // 2), max(0, (h - span) // 2)
+        rgb = rgb.crop((left, top, left + min(w, span), top + min(h, span)))
+        w, h = rgb.size
     scale = CLIP_IMAGE_SIZE / min(w, h)
     rgb = rgb.resize(
         (max(CLIP_IMAGE_SIZE, round(w * scale)), max(CLIP_IMAGE_SIZE, round(h * scale))),
@@ -492,7 +500,7 @@ class ClipOnnxEmbedder:
     def _encode_image_crops_sync(
         self, image_bytes: bytes, regions: list[tuple[float, float, float, float]]
     ) -> list[list[float]]:
-        with Image.open(BytesIO(image_bytes)) as img:
+        with open_image(image_bytes) as img:
             img.load()
             w, h = img.size
             tensors = []
@@ -520,7 +528,7 @@ class ClipOnnxEmbedder:
         slots: list[int] = []
         for idx, data in enumerate(images):
             try:
-                with Image.open(BytesIO(data)) as img:
+                with open_image(data) as img:
                     img.load()
                     tensors.append(preprocess_clip_image(img))
                 slots.append(idx)
@@ -600,7 +608,7 @@ class OllamaTextEmbedder:
         base = self.config.ollama_base_url.rstrip("/")
         url = f"{base}/embed" if base.endswith("/api") else f"{base}/api/embed"
         async with self._session.post(
-            url, json={"model": self.config.ollama_model, "input": text}
+            url, json={"model": self.config.ollama_model, "input": text}, allow_redirects=False
         ) as resp:
             if resp.status != 200:
                 raise RuntimeError(f"Ollama embed HTTP {resp.status}")

@@ -20,13 +20,14 @@ from .embedder import Embedder
 from .ram_tags import RamTagVocabulary
 from .semantic_search import SemanticTagIndex
 from .temporal import parse_time_window
-from .tls import PinnedTCPConnector, load_or_pin_fingerprint
+from .tls import PinnedTCPConnector, load_or_pin_fingerprint, read_limited
 from .ucp4 import MAX_RECORD_BYTES, decode_message, make_response
 
 __all__ = ["SearchService", "parse_time_window"]
 
 LOG = logging.getLogger(__name__)
 MAX_SEARCH_IMAGE_BYTES = 6 * 1024 * 1024
+MAX_QUERY_CHARS = 512
 
 
 class SearchService:
@@ -201,7 +202,8 @@ class SearchService:
             return make_response(req_id, {}, error=str(exc), error_code=5)
 
     async def _handle_nl_parse(self, body: dict[str, Any]) -> dict[str, Any]:
-        query = str(body.get("querySentence") or "").strip()
+        # A search box sentence. Each extra phrase costs a text-encoder pass, so cap it.
+        query = str(body.get("querySentence") or "").strip()[:MAX_QUERY_CHARS]
         if not query:
             raise ValueError("Empty querySentence")
 
@@ -278,9 +280,10 @@ class SearchService:
         async with self._media_session.get(uri, headers=headers, allow_redirects=False) as resp:
             if resp.status != 200:
                 raise RuntimeError(f"Protect image fetch returned HTTP {resp.status}")
-            img_bytes = await resp.read()
-            if len(img_bytes) > MAX_SEARCH_IMAGE_BYTES:
-                raise ValueError("Search image exceeds maximum size")
+            try:
+                img_bytes = await read_limited(resp, MAX_SEARCH_IMAGE_BYTES)
+            except ValueError:
+                raise ValueError("Search image exceeds maximum size") from None
 
         vectors = await self.embedder.embed_image_crops(img_bytes, [(0.0, 0.0, 1.0, 1.0)])
         self.image_queries_served += 1

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import heapq
 import itertools
 import json
@@ -34,6 +35,7 @@ from .embedder import CLIP_DIM, Embedder
 from .enhancer import FaceEnhancer
 from .face import FaceEventResult, FaceRecognizer, Identity, extract_native_identities
 from .history import MAX_THUMB_ITEMS, HistoryStore
+from .imaging import open_image
 from .lpr import (
     LicensePlateRecognizer,
     PlateEventResult,
@@ -53,7 +55,7 @@ from .stt import (
 )
 from .taxonomy import DELIVERY_TOKENS, OBJECT_FILTER_WORDS, singular_candidates
 from .text_utils import contains_token_sequence, name_mentioned, redact_names, tokenize_words
-from .tls import PinnedTCPConnector
+from .tls import PinnedTCPConnector, read_limited
 from .vlm import SUBJECT_TYPES, VisionClient, VisionResult
 from .wildlife import (
     EMPTY_SCENE_PHRASES,
@@ -351,6 +353,9 @@ _LOCAL_CAPTION_BUDGET_S = 600.0
 _LATE_CALLBACK_GRACE_S = 15.0
 _ENHANCE_BUDGET_SECONDS = 90.0
 _STT_BUDGET_SECONDS = 120.0
+FRAME_EXTRACT_TIMEOUT_S = 30.0  # One seek and one decoded frame; seconds even on a slow CPU
+# A clip is held in memory. The 15 s caption window plus its lead-in is tens of MB even at 4K.
+MAX_MEDIA_BYTES = 512 * 1024 * 1024
 _STT_REQUIRED_FIELDS = ("camera", "event", "reqUrl")
 
 ACTIVITY_MAX_ITEMS = 60
@@ -368,7 +373,7 @@ def encode_activity_thumbnail(
     if not image_bytes or max_bytes <= 64:
         return None
     try:
-        src = Image.open(BytesIO(image_bytes)).convert("RGB")
+        src = open_image(image_bytes).convert("RGB")
     except Exception:
         return None
     sides = [s for s in (max_side, 64, 48) if s <= max_side] or [max_side]
@@ -2517,10 +2522,14 @@ class WorkerService:
         }
 
     def _resolve_controller_url(self, raw: str) -> str:
-        if raw.startswith("https://") or raw.startswith("http://"):
-            parsed = urlsplit(raw)
-            if parsed.hostname and parsed.hostname.lower() != self.config.controller.host.lower():
-                raise ValueError(f"Refusing non-controller URL host: {parsed.hostname}")
+        raw = raw.strip()
+        parsed = urlsplit(raw)
+        # Anything urljoin would treat as absolute has to name the controller: a scheme in
+        # another letter case or after a space would otherwise pass as a relative path.
+        if parsed.scheme or parsed.netloc:
+            host = (parsed.hostname or "").lower()
+            if parsed.scheme not in ("https", "http") or host != self.config.controller.host.lower():
+                raise ValueError(f"Refusing non-controller URL: {parsed.scheme}://{host}")
             return raw
         return urljoin(self.media_origin + "/", raw.lstrip("/"))
 
@@ -2921,7 +2930,7 @@ class WorkerService:
                     url, headers=self._controller_headers(), allow_redirects=False
                 ) as resp:
                     if resp.status == 200:
-                        return await resp.read(), resp.headers
+                        return await read_limited(resp, MAX_MEDIA_BYTES), resp.headers
                     err = MediaFetchError(path, resp.status)
                     retryable = (
                         (is_video_export and resp.status == 404)
@@ -3001,7 +3010,17 @@ class WorkerService:
                     stdout=asyncio.subprocess.DEVNULL,
                     stderr=asyncio.subprocess.PIPE,
                 )
-                _, stderr = await proc.communicate()
+                try:
+                    _, stderr = await asyncio.wait_for(
+                        proc.communicate(), timeout=FRAME_EXTRACT_TIMEOUT_S
+                    )
+                except BaseException:
+                    # A cancelled or expired job must not leave ffmpeg decoding in the background.
+                    with contextlib.suppress(ProcessLookupError):
+                        proc.kill()
+                    with contextlib.suppress(Exception):
+                        await asyncio.wait_for(proc.wait(), timeout=5)
+                    raise
                 if proc.returncode == 0 and dst.is_file() and dst.stat().st_size > 0:
                     return dst.read_bytes()
                 if attempt == 1:
@@ -3938,7 +3957,7 @@ class WorkerService:
                         )
                     else:
                         if pil_frame is None:
-                            pil_frame = Image.open(BytesIO(frame)).convert("RGB")
+                            pil_frame = open_image(frame).convert("RGB")
                         w, h = pil_frame.size
                         crop = pil_frame.crop(
                             (
