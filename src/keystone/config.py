@@ -299,6 +299,9 @@ class WebConfig:
     bind_host: str = "127.0.0.1"
     port: int = 8088
     allowed_clients: list[str] = field(default_factory=list)  # Empty allows any client
+    # Extra public host names the dashboard answers to (a reverse proxy's name); "*" allows any.
+    # IP addresses, localhost, single-label names and private suffixes such as .local always work.
+    allowed_hosts: list[str] = field(default_factory=list)
 
 
 MIN_ANALYZE_WIDTH = 320
@@ -481,11 +484,24 @@ class Config:
             raise ValueError(f"controller.trusted_peers: {exc}") from exc
 
     def validate_web(self) -> None:
-        """Normalize web.allowed_clients (raises ValueError on invalid entries)."""
+        """Normalize web.allowed_clients and web.allowed_hosts (raises ValueError)."""
         try:
             self.web.allowed_clients = normalize_trusted_peers(self.web.allowed_clients)
         except ValueError as exc:
             raise ValueError(f"web.allowed_clients: {exc}") from exc
+        hosts = self.web.allowed_hosts
+        if isinstance(hosts, str):
+            hosts = hosts.split(",")
+        if not isinstance(hosts, list) or any(not isinstance(entry, str) for entry in hosts):
+            raise ValueError("web.allowed_hosts: expected a list or comma-separated string of host names")
+        names = [entry.strip().lower().rstrip(".") for entry in hosts if entry.strip()]
+        for name in names:
+            if name != "*" and not re.fullmatch(r"[a-z0-9_]([a-z0-9_.-]*[a-z0-9_])?", name):
+                raise ValueError(
+                    f"web.allowed_hosts: invalid entry {name!r}: expected a host name without "
+                    'scheme, port or path, or "*"'
+                )
+        self.web.allowed_hosts = names
 
     def validate_stt(self) -> None:
         """Normalize stt.* settings (raises ValueError on invalid values)."""
@@ -1055,6 +1071,7 @@ def load_config(config_path: str | Path | None = None, *, use_env: bool = True) 
         ("WEB_BIND_HOST", cfg.web, "bind_host", str),
         ("WEB_PORT", cfg.web, "port", int),
         ("WEB_ALLOWED_CLIENTS", cfg.web, "allowed_clients", str),
+        ("WEB_ALLOWED_HOSTS", cfg.web, "allowed_hosts", str),
     ]
     for suffix, target, attr, cast in env_map:
         raw_val = os.environ.get(env_var(suffix))

@@ -528,6 +528,47 @@ async def test_status_app_serves_only_allowed_clients(allowed_clients, status) -
         assert (await client.get("/healthz")).status == 200
 
 
+@pytest.mark.parametrize(
+    ("host", "allowed_hosts", "status"),
+    [
+        ("127.0.0.1:8088", [], 200),
+        ("192.0.2.50", [], 200),
+        ("[2001:db8::1]:8088", [], 200),
+        ("localhost:8088", [], 200),
+        ("nas:8088", [], 200),
+        ("keystone.local", [], 200),
+        ("Keystone.Home.Arpa.:8088", [], 200),
+        # A public name that resolves to the dashboard is how DNS rebinding reaches it.
+        ("rebind.attacker.example:8088", [], 403),
+        ("local.attacker.example", [], 403),
+        ("127.0.0.1.attacker.example", [], 403),
+        ("keystone.example.net", ["keystone.example.net"], 200),
+        ("other.example.net", ["keystone.example.net"], 403),
+        ("anything.example.net:8088", ["*"], 200),
+    ],
+)
+async def test_status_app_rejects_rebound_host_names(host, allowed_hosts, status) -> None:
+    app = create_status_app(lambda: {}, list, allowed_hosts=allowed_hosts)
+    async with TestClient(TestServer(app, host="127.0.0.1")) as client:
+        for path in ("/", "/api/status", "/api/events"):
+            assert (await client.get(path, headers={"Host": host})).status == status
+        assert (await client.get("/healthz", headers={"Host": host})).status == 200
+
+
+def test_dashboard_allowed_hosts_config(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("web:\n  allowed_hosts: [Keystone.Example.NET., '*']\n")
+    assert load_config(path).web.allowed_hosts == ["keystone.example.net", "*"]
+
+    monkeypatch.setenv("KEYSTONE_WEB_ALLOWED_HOSTS", " proxy.example.net, ")
+    assert load_config(path).web.allowed_hosts == ["proxy.example.net"]
+
+    for invalid in ("https://proxy.example.net", "proxy.example.net:8088", "proxy/path"):
+        monkeypatch.setenv("KEYSTONE_WEB_ALLOWED_HOSTS", invalid)
+        with pytest.raises(ValueError, match=r"web\.allowed_hosts: invalid entry"):
+            load_config(path)
+
+
 def test_dashboard_allowed_clients_env(tmp_path, monkeypatch) -> None:
     path = tmp_path / "config.yaml"
     path.write_text("web:\n  allowed_clients: [192.0.2.9]\n")

@@ -261,3 +261,4 @@ web:
   bind_host: 127.0.0.1              # Localhost by default; set to 0.0.0.0 or put behind a reverse proxy for LAN access
   port: 8088
   allowed_clients: []               # Optional IPs/CIDRs allowed to open the dashboard; empty allows any client
+  allowed_hosts: []                 # Public host names the dashboard answers to (your reverse proxy); ["*"] allows any

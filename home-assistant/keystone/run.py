@@ -18,10 +18,12 @@ FEATURE_ENV = {
     "ai_port": "KEYSTONE_AIPORT_ENABLED",
 }
 # Supervisor proxies Ingress from 172.30.32.2 to a host-network app at the
-# hassio gateway address. Keep the dashboard off the LAN.
+# hassio gateway address. Keep the dashboard off the LAN. Ingress forwards the
+# browser's Host header, which is whatever name Home Assistant is reached by.
 INGRESS_ENV = {
     "KEYSTONE_WEB_BIND_HOST": "172.30.32.1",
     "KEYSTONE_WEB_ALLOWED_CLIENTS": "172.30.32.2",
+    "KEYSTONE_WEB_ALLOWED_HOSTS": "*",
 }
 
 

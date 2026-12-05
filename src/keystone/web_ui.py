@@ -13,6 +13,7 @@ import base64
 import hashlib
 import html
 import json
+import logging
 import re
 import sqlite3
 import time
@@ -31,6 +32,15 @@ from .brand import APP_NAME
 from .history import HistoryStore
 from .history_query import HistoryQuery, query_history
 from .peer_networks import parse_peer_network
+
+LOG = logging.getLogger(__name__)
+
+# No outside party can register these names in public DNS, so none of them can be pointed
+# at a private address for a DNS-rebinding attack.
+_PRIVATE_HOST_SUFFIXES = (
+    ".localhost", ".local", ".lan", ".home", ".internal", ".localdomain", ".home.arpa",
+)
+_HOST_REJECTION_LOG_INTERVAL_S = 60.0
 
 _SAFE_THUMB_RE = re.compile(r"^data:image/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$")
 _MAX_RENDER_THUMB_CHARS = 20_000
@@ -102,6 +112,35 @@ def _extract_inline_scripts(document: str) -> list[str]:
     parser.feed(document)
     parser.close()
     return parser.bodies
+
+
+def _host_name(host_header: str) -> str:
+    """Return the lowercased name or address of a ``Host`` header, without its port."""
+    host = host_header.strip().lower()
+    if host.startswith("["):
+        return host[1:].partition("]")[0]
+    if host.count(":") == 1:
+        host = host.partition(":")[0]
+    return host.rstrip(".")
+
+
+def _host_is_served(host_header: str, allowed_hosts: frozenset[str]) -> bool:
+    """Whether the dashboard answers a request addressed to this ``Host``.
+
+    A browser sends the name it resolved, so a page on a public name that re-resolves to the
+    dashboard's address (DNS rebinding) is recognizable by that name. IP literals and names
+    that only resolve inside a private network cannot be used that way.
+    """
+    if "*" in allowed_hosts:
+        return True
+    name = _host_name(host_header)
+    return (
+        not name
+        or normalize_ip(name) is not None
+        or "." not in name
+        or name.endswith(_PRIVATE_HOST_SUFFIXES)
+        or name in allowed_hosts
+    )
 
 
 def _safe_thumb_uri(raw: Any) -> str | None:
@@ -241,8 +280,32 @@ def create_status_app(
     *,
     history: HistoryStore | None = None,
     allowed_clients: Iterable[str] = (),
+    allowed_hosts: Iterable[str] = (),
 ) -> web.Application:
     networks = [parse_peer_network(entry) for entry in allowed_clients]
+    served_hosts = frozenset(allowed_hosts)
+    last_host_rejection = float("-inf")
+
+    @web.middleware
+    async def only_served_hosts(request: web.Request, handler: Handler) -> web.StreamResponse:
+        nonlocal last_host_rejection
+        # The raw header: request.host substitutes this machine's FQDN when a client omits it.
+        host = request.headers.get("Host", "")
+        if request.path != "/healthz" and not _host_is_served(host, served_hosts):
+            now = time.monotonic()
+            if now - last_host_rejection >= _HOST_REJECTION_LOG_INTERVAL_S:
+                last_host_rejection = now
+                LOG.warning(
+                    "Rejected dashboard request for host %r from %s; add the name to "
+                    "web.allowed_hosts if this is your reverse proxy",
+                    host[:255],
+                    request.remote,
+                )
+            raise web.HTTPForbidden(
+                text="This host name is not served by the dashboard. Open it by IP address, "
+                "or add the name to web.allowed_hosts (KEYSTONE_WEB_ALLOWED_HOSTS)."
+            )
+        return await handler(request)
 
     @web.middleware
     async def only_allowed_clients(request: web.Request, handler: Handler) -> web.StreamResponse:
@@ -253,7 +316,9 @@ def create_status_app(
             raise web.HTTPForbidden(text="This client is not allowed to open the dashboard")
         return await handler(request)
 
-    app = web.Application(middlewares=[only_allowed_clients] if networks else [])
+    app = web.Application(
+        middlewares=[*([only_allowed_clients] if networks else []), only_served_hosts]
+    )
 
     if history is None and events_provider is None:
         raise ValueError("A history store or events provider is required")

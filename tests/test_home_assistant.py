@@ -28,6 +28,7 @@ ENABLED_FEATURES = dict.fromkeys(FEATURE_ENV.values(), "true")
 INGRESS_ENV = {
     "KEYSTONE_WEB_BIND_HOST": "172.30.32.1",
     "KEYSTONE_WEB_ALLOWED_CLIENTS": "172.30.32.2",
+    "KEYSTONE_WEB_ALLOWED_HOSTS": "*",
 }
 INGRESS_PORT = 62123
 
@@ -95,6 +96,8 @@ def test_dashboard_uses_the_ingress_port_supervisor_assigned(monkeypatch):
     web = load_config().web
     assert (web.enabled, web.port, web.bind_host) == (True, INGRESS_PORT, "172.30.32.1")
     assert web.allowed_clients == ["172.30.32.2/32"]
+    # Ingress forwards the name Home Assistant is opened by, which can be a public one.
+    assert web.allowed_hosts == ["*"]
 
 
 def test_dashboard_port_comes_from_the_supervisor_tcp_api_without_a_socket(monkeypatch):
