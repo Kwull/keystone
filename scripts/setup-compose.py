@@ -31,7 +31,7 @@ from typing import NamedTuple
 
 KEYSTONE_ID = "10001"  # UID and GID of the keystone user in the image
 DRI_DIR = Path("/dev/dri")
-RAW_BASE_URL = "https://raw.githubusercontent.com/seeARMS/keystone"
+RAW_BASE_URL = "https://raw.githubusercontent.com/Kwull/keystone"
 COMPOSE_FILENAMES = ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml")
 
 VISION_PROVIDERS = ("ollama", "openai-compatible", "openai", "anthropic", "disabled")

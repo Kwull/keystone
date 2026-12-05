@@ -136,7 +136,7 @@ def test_clone_free_setup_with_existing_compose_file(tmp_path: Path, monkeypatch
 
     def fake_urlopen(req, timeout=30):
         fetched_urls.append(req.full_url)
-        assert req.full_url == "https://raw.githubusercontent.com/seeARMS/keystone/main/config.example.yaml"
+        assert req.full_url == "https://raw.githubusercontent.com/Kwull/keystone/main/config.example.yaml"
         return io.BytesIO(EXAMPLE_YAML.encode("utf-8"))
 
     monkeypatch.setattr(mod.urllib.request, "urlopen", fake_urlopen)
@@ -147,7 +147,7 @@ def test_clone_free_setup_with_existing_compose_file(tmp_path: Path, monkeypatch
     mod.main(target=tmp_path)
 
     assert fetched_urls == [
-        "https://raw.githubusercontent.com/seeARMS/keystone/main/config.example.yaml"
+        "https://raw.githubusercontent.com/Kwull/keystone/main/config.example.yaml"
     ]
     assert (tmp_path / "docker-compose.yml").read_text(encoding="utf-8") == existing_compose
     env_text = (tmp_path / ".env").read_text(encoding="utf-8")
@@ -242,8 +242,8 @@ def test_clone_free_setup_fetches_missing_compose_file_and_uses_env_ip(
     mod.main(target=tmp_path)
 
     assert fetched == [
-        "https://raw.githubusercontent.com/seeARMS/keystone/v0.1.1/config.example.yaml",
-        "https://raw.githubusercontent.com/seeARMS/keystone/v0.1.1/docker-compose.yml",
+        "https://raw.githubusercontent.com/Kwull/keystone/v0.1.1/config.example.yaml",
+        "https://raw.githubusercontent.com/Kwull/keystone/v0.1.1/docker-compose.yml",
     ]
     compose_path = tmp_path / "docker-compose.yml"
     assert compose_path.read_text(encoding="utf-8") == COMPOSE_YAML

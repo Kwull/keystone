@@ -9,14 +9,14 @@
 
 ## Install and adopt
 
-1. In Home Assistant, go to **Settings → Apps → Install app → ⋮ → Repositories** and add `https://github.com/seeARMS/keystone`.
+1. In Home Assistant, go to **Settings → Apps → Install app → ⋮ → Repositories** and add `https://github.com/Kwull/keystone`.
 2. Select **Keystone → Install**. Open **Configuration**, enter the Protect console's IPv4 address, and review the [feature switches](#feature-switches) before starting. Keep the vision URL blank with the default Ollama provider to skip event descriptions. Save your changes.
 3. Start Keystone from **Info** and watch the **Log** tab for startup and model downloads. In **UniFi Protect → UniFi Devices**, find the **AI Key** at your Home Assistant OS host's IP and select **Adopt**. Initial credentials are `ubnt` / `ubnt` if prompted. Protect rotates them during adoption.
 4. In Protect, enable **Settings → Intelligence → Basic Understanding** *(Protect 7.3: Basic Object Recognition)* and Smart Detections on the camera you want to search. On Protect 7.4+, **Basic Understanding** bundles Object Indexing, AI Summary, and Speech to Text in one card and can appear **On (All)** right after adoption while AI Summary and Speech to Text are still off underneath — toggle **Basic Understanding** **Off**, then back **On**, and click **Apply Changes** (or switch to **Selected Only** to pick features per camera). Trigger a new smart detection, then search for it with **Find Anything**. The first query may take longer while the text model loads. Older events are outside this initial test because historical indexing is off by default.
 
 To check Keystone's status, select **Open Web UI** on the app's **Info** tab, or turn on **Show in sidebar** there. The dashboard opens inside Home Assistant through Ingress, so it uses your Home Assistant login and also works remotely. It is not published on a LAN port, so `http://<host-ip>:8088` does not open it.
 
-If you use Home Assistant Container, run Keystone separately using [Docker Compose](https://github.com/seeARMS/keystone#docker-compose).
+If you use Home Assistant Container, run Keystone separately using [Docker Compose](https://github.com/Kwull/keystone#docker-compose).
 
 ## Configuration
 
@@ -52,7 +52,7 @@ To check what Keystone uses, open the dashboard and select the badge at the top 
 
 ## Host ports and troubleshooting
 
-The app shares the Home Assistant OS host's network so Protect can discover it by LAN broadcast and connect back at the same IP. Home Assistant Core and other apps share these host ports. Free any conflicting port or run Keystone on a dedicated LAN IP using a [separate deployment](https://github.com/seeARMS/keystone#kubernetes--dedicated-ip-deployments).
+The app shares the Home Assistant OS host's network so Protect can discover it by LAN broadcast and connect back at the same IP. Home Assistant Core and other apps share these host ports. Free any conflicting port or run Keystone on a dedicated LAN IP using a [separate deployment](https://github.com/Kwull/keystone#kubernetes--dedicated-ip-deployments).
 
 | Direction | Port | Purpose |
 | --- | --- | --- |
@@ -77,4 +77,4 @@ Use Home Assistant's app update controls for Keystone. Home Assistant preserves 
 
 To check persistence, record an event found by a known query. Restart the app, then repeat the query and confirm the same AI Key is still adopted and the event still appears. Repeat after a Home Assistant app update when a newer version is available.
 
-Report problems in [Keystone's issue tracker](https://github.com/seeARMS/keystone/issues). Keystone is licensed under [Apache 2.0](https://github.com/seeARMS/keystone/blob/main/LICENSE).
+Report problems in [Keystone's issue tracker](https://github.com/seeARMS/keystone/issues). Keystone is licensed under [Apache 2.0](https://github.com/Kwull/keystone/blob/main/LICENSE).

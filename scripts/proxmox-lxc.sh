@@ -2,7 +2,7 @@
 # Create a Debian 13 LXC container on a Proxmox VE host and install Keystone in it.
 # Run it as root in the Proxmox host's shell:
 #
-#   bash -c "$(curl -fsSL https://raw.githubusercontent.com/seeARMS/keystone/main/scripts/proxmox-lxc.sh)"
+#   bash -c "$(curl -fsSL https://raw.githubusercontent.com/Kwull/keystone/main/scripts/proxmox-lxc.sh)"
 #
 # It downloads scripts/install.sh, asks for your UniFi Protect controller's IP,
 # optional vision model, and which optional features to enable, creates the
@@ -32,11 +32,12 @@
 #   KEYSTONE_ACCEL            cpu | intel | openvino (alias for intel) | auto (detect Intel GPU)
 #                             Unset: offer Intel if detected interactively, otherwise use CPU.
 #   KEYSTONE_REF              Git tag or branch of Keystone passed to install.sh
+#   KEYSTONE_REPO_URL         Git repository install.sh clones (default: this fork)
 #   KEYSTONE_INSTALL_URL      Override URL for scripts/install.sh (default: main)
 #   KEYSTONE_INSTALL_SCRIPT   Local path to scripts/install.sh instead of downloading
 set -euo pipefail
 
-INSTALL_URL=${KEYSTONE_INSTALL_URL:-https://raw.githubusercontent.com/seeARMS/keystone/main/scripts/install.sh}
+INSTALL_URL=${KEYSTONE_INSTALL_URL:-https://raw.githubusercontent.com/Kwull/keystone/main/scripts/install.sh}
 
 say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 die() { printf '\nError: %s\n' "$*" >&2; exit 1; }
@@ -148,7 +149,7 @@ net+="${KEYSTONE_GATEWAY:+,gw=$KEYSTONE_GATEWAY}${KEYSTONE_VLAN:+,tag=$KEYSTONE_
 pct create "$ctid" "$template_storage:vztmpl/$template" \
   --hostname keystone --unprivileged 1 --features nesting=1 --onboot 1 \
   --cores 2 --memory "$memory" --swap 512 --rootfs "$storage:16" --net0 "$net" \
-  --tags keystone --description "Keystone, a virtual AI Key and AI Port for UniFi Protect: https://github.com/seeARMS/keystone" >/dev/null
+  --tags keystone --description "Keystone, a virtual AI Key and AI Port for UniFi Protect: https://github.com/Kwull/keystone" >/dev/null
 created_ct=1
 pct start "$ctid"
 if [ "$accel_mode" = intel ]; then
@@ -190,6 +191,9 @@ setup_env=$(umask 077 && mktemp)
   fi
   if [ -n "${KEYSTONE_REF:-}" ]; then
     printf 'export KEYSTONE_REF=%q\n' "$KEYSTONE_REF"
+  fi
+  if [ -n "${KEYSTONE_REPO_URL:-}" ]; then
+    printf 'export KEYSTONE_REPO_URL=%q\n' "$KEYSTONE_REPO_URL"
   fi
 } >"$setup_env"
 pct push "$ctid" "$setup_env" /root/.keystone-setup.env --perms 0600

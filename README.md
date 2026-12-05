@@ -2,10 +2,12 @@
 
 **A free, virtual AI Key and AI Port for UniFi Protect.**
 
+> **This is a fork of [seeARMS/keystone](https://github.com/seeARMS/keystone).** The install commands, Compose files and Home Assistant / Unraid templates below install this fork's code and its images under `ghcr.io/kwull/`. Those images exist only after this repository's **Docker** workflow has run on `main` (enable Actions on the fork, then make the three `keystone*` packages public under **Packages**, or `docker login ghcr.io`). Until then, build locally with `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`. Homebrew still installs upstream's tap. See [docs/low-end-hardware.md](docs/low-end-hardware.md) for small hosts.
+
 **[Website](https://keystone.armstr.ng)** · [Dashboard demo](https://keystone.armstr.ng/demo/) · [Install](#quick-start) · [Turn on features](#after-adopting-in-protect) · [Hardware](#hardware--sizing) · [FAQ](https://keystone.armstr.ng/#faq)
 
 [![Latest Keystone release](https://img.shields.io/github/v/release/seeARMS/keystone)](https://github.com/seeARMS/keystone/releases/latest)
-[![CI status on main](https://github.com/seeARMS/keystone/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/seeARMS/keystone/actions/workflows/ci.yml?query=branch%3Amain)
+[![CI status on main](https://github.com/Kwull/keystone/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/Kwull/keystone/actions/workflows/ci.yml?query=branch%3Amain)
 [![Apache 2.0 license](https://img.shields.io/badge/License-Apache_2.0-blue)](LICENSE)
 [![Sponsor Keystone](https://img.shields.io/badge/Sponsor-Keystone-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/seeARMS)
 
@@ -55,9 +57,9 @@ Pick the install method that matches your setup. Every method sets up both Keyst
 
 ### Home Assistant OS
 
-[![Open Keystone in Home Assistant](https://my.home-assistant.io/badges/supervisor_app.svg)](https://my.home-assistant.io/redirect/supervisor_app/?app=b38078ff_keystone&repository_url=https%3A%2F%2Fgithub.com%2FseeARMS%2Fkeystone)
+[![Open Keystone in Home Assistant](https://my.home-assistant.io/badges/supervisor_app.svg)](https://my.home-assistant.io/redirect/supervisor_app/?app=9c4d7707_keystone&repository_url=https%3A%2F%2Fgithub.com%2FKwull%2Fkeystone)
 
-1. Open Keystone with the badge and confirm adding the app repository if prompted. You can also add `https://github.com/seeARMS/keystone` under **Settings → Apps → Install app → ⋮ → Repositories**.
+1. Open Keystone with the badge and confirm adding the app repository if prompted. You can also add `https://github.com/Kwull/keystone` under **Settings → Apps → Install app → ⋮ → Repositories**.
 2. Select **Keystone** and choose **Install**. In **Configuration**, enter your Protect console's IPv4 address and optionally configure a vision endpoint for event descriptions. Review the [feature switches and model terms](home-assistant/keystone/DOCS.md#feature-switches), then save and start the app.
 3. In **UniFi Protect → UniFi Devices**, adopt the **AI Key** at your Home Assistant host's LAN address and follow the [Find Anything setup](#after-adopting-in-protect).
 
@@ -71,15 +73,15 @@ On a Linux host with Docker Compose and Python 3 (no repository clone needed):
 
 ```bash
 mkdir keystone && cd keystone
-curl -fsSLO https://raw.githubusercontent.com/seeARMS/keystone/main/docker-compose.yml
-curl -fsSLO https://raw.githubusercontent.com/seeARMS/keystone/main/scripts/setup-compose.py
+curl -fsSLO https://raw.githubusercontent.com/Kwull/keystone/main/docker-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/Kwull/keystone/main/scripts/setup-compose.py
 python3 setup-compose.py
 docker compose up -d
 ```
 
 During setup, enter your UniFi Protect controller's IP address. If you want event descriptions, enter your Ollama or AI server URL; **press Enter to skip descriptions for now** (Find Anything search still works right away).
 
-On Linux amd64 hosts with an Intel GPU, use the [Intel Compose override](#optional-intel-gpu--npu-acceleration-openvino--va-api) to run `ghcr.io/seearms/keystone:latest-intel` with access to `/dev/dri`.
+On Linux amd64 hosts with an Intel GPU, use the [Intel Compose override](#optional-intel-gpu--npu-acceleration-openvino--va-api) to run `ghcr.io/kwull/keystone:latest-intel` with access to `/dev/dri`.
 
 > **Docker Desktop on macOS/Windows and OrbStack on macOS:** Prefer [native Homebrew on macOS](#macos--apple-silicon-homebrew) or a Linux VM bridged to Protect's LAN. These Docker runtimes can rewrite inbound LAN source addresses, so adoption and PostgreSQL's `pg_hba.conf` see a VM gateway (for example, `192.0.2.1`) or `127.0.0.1` (OrbStack host mode) in place of Protect's IP. LAN UDP `10001` broadcasts do not reach the VM through published ports.
 >
@@ -89,13 +91,13 @@ On Linux amd64 hosts with an Intel GPU, use the [Intel Compose override](#option
 <summary>Updating, shared Docker hosts (OMV / TrueNAS / Synology), and why host networking?</summary>
 
 - **Updating:** Run `docker compose pull && docker compose up -d`. If a release updates `docker-compose.yml` or setup options, re-download `docker-compose.yml` and `setup-compose.py` and rerun `python3 setup-compose.py` first — it keeps your existing settings and database password.
-- **Changing trusted peers:** `keystone-aio` regenerates PostgreSQL rules on every start. The separate Compose PostgreSQL image applies its rules at first initialization. For existing Compose databases, add or remove the relevant `hostssl unifi-protect unifi-protect <cidr> scram-sha-256` lines in `pgdata/pg_hba.conf` before the final `reject` rules, then reload PostgreSQL. Use `/32` for a single IPv4 address or `/128` for a single IPv6 address.
+- **Changing trusted peers:** `keystone-aio` and the Compose PostgreSQL image regenerate their PostgreSQL rules from `KEYSTONE_CONTROLLER_IP` / `KEYSTONE_CONTROLLER_HOST` and `KEYSTONE_CONTROLLER_TRUSTED_PEERS` on every start, so restart the stack after changing them. A peer you remove loses access at that restart.
 - **Pinning versions or building locally:** `latest` tracks the newest release. Set `KEYSTONE_IMAGE_TAG` in `.env` to pin a version (for example `KEYSTONE_IMAGE_TAG=0.1.1`) or follow `main` with `edge`. To build from a cloned checkout instead of pulling from GHCR, run `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`.
 - **Why host networking?** Both containers use `network_mode: host` so Protect can discover Keystone on your LAN and reach the exact ports it expects. By default PostgreSQL restricts its admin account to loopback and Protect's account to your controller's IP over TLS. Keystone runs as a non-root user with only `NET_BIND_SERVICE` on `python3`.
-- **Shared Docker hosts (OMV, TrueNAS, Synology, Portainer):** Host networking can collide with existing services on ports `443`, `5432`, `8080`, or `10001/udp`. Run the all-in-one image (`ghcr.io/seearms/keystone-aio`) on its own LAN IP with Docker `macvlan`, set `KEYSTONE_CONTROLLER_HOST` to Protect's IP, and mount persistent storage at `/data`. See [dedicated-IP deployments](#kubernetes--dedicated-ip-deployments).
+- **Shared Docker hosts (OMV, TrueNAS, Synology, Portainer):** Host networking can collide with existing services on ports `443`, `5432`, `8080`, or `10001/udp`. Run the all-in-one image (`ghcr.io/kwull/keystone-aio`) on its own LAN IP with Docker `macvlan`, set `KEYSTONE_CONTROLLER_HOST` to Protect's IP, and mount persistent storage at `/data`. See [dedicated-IP deployments](#kubernetes--dedicated-ip-deployments).
 - **TrueNAS SCALE (24.10+ / HexOS):**
   - **`sudo` for Docker:** `truenas_admin` does not have direct access to `/var/run/docker.sock`, so prefix `docker compose` / `docker exec` commands with `sudo`.
-  - **Port `443` conflict with Virtual AI Port:** With `network_mode: host`, the TrueNAS web GUI already binds TCP `443`, and UniFi Protect hardcodes port `443` for AI Port adoption (changing `aiport.mgmt_port` alone will fail adoption). Either move TrueNAS's Web Interface HTTPS port off `443` (for example to `9443`, leaving HTTP-to-HTTPS HSTS redirect **disabled** if you run HTTP apps like Plex on the same host), or run `ghcr.io/seearms/keystone-aio` on its own dedicated LAN IP via Docker `macvlan` on a spare NIC.
+  - **Port `443` conflict with Virtual AI Port:** With `network_mode: host`, the TrueNAS web GUI already binds TCP `443`, and UniFi Protect hardcodes port `443` for AI Port adoption (changing `aiport.mgmt_port` alone will fail adoption). Either move TrueNAS's Web Interface HTTPS port off `443` (for example to `9443`, leaving HTTP-to-HTTPS HSTS redirect **disabled** if you run HTTP apps like Plex on the same host), or run `ghcr.io/kwull/keystone-aio` on its own dedicated LAN IP via Docker `macvlan` on a spare NIC.
   - **TrueNAS Ollama catalog app:** The official TrueNAS Ollama app exposes port `30068` on the host instead of `11434` — pass `http://192.0.2.50:30068` (using your NAS IP) at the Ollama URL prompt.
   - **Headless LAN dashboard:** Answer `y` at the setup prompt (or set `web.bind_host: 0.0.0.0` / `KEYSTONE_WEB_BIND_HOST=0.0.0.0`) on a trusted LAN to open `http://<NAS-IP>:8088` without an SSH tunnel.
 
@@ -106,13 +108,13 @@ On Linux amd64 hosts with an Intel GPU, use the [Intel Compose override](#option
 **On a Proxmox host** (creates a Debian 13 LXC with 2 cores, 4 GB RAM, and a 16 GB disk):
 
 ```bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/seeARMS/keystone/main/scripts/proxmox-lxc.sh)"
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/Kwull/keystone/main/scripts/proxmox-lxc.sh)"
 ```
 
 **Inside an existing Debian 13+ or Ubuntu 24.04+ container or VM** (run as root):
 
 ```bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/seeARMS/keystone/main/scripts/install.sh)"
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/Kwull/keystone/main/scripts/install.sh)"
 ```
 
 Enter your Protect controller's IP and an optional vision server URL (leave it blank to start with Find Anything search only). The first start downloads about 1.6 GB of models.
@@ -145,14 +147,14 @@ If you don't use Community Apps, download the template from the Unraid terminal:
 
 ```bash
 wget -O /boot/config/plugins/dockerMan/templates-user/my-Keystone.xml \
-  https://raw.githubusercontent.com/seeARMS/keystone/main/unraid/keystone.xml
+  https://raw.githubusercontent.com/Kwull/keystone/main/unraid/keystone.xml
 ```
 
 Go to **Docker → Add Container**, choose **Keystone**, and use the same network and controller settings above.
 
 </details>
 
-For Intel GPU acceleration on an amd64 host with `/dev/dri`, switch **Repository** to `ghcr.io/seearms/keystone-aio:latest-intel` (or `:edge-intel` before the next versioned release is tagged). Choose **Add another Path, Port, Variable, Label or Device**, select **Device**, and map `/dev/dri` to `/dev/dri`. At startup, the container grants the Keystone user the numeric groups of the mapped render and card devices automatically.
+For Intel GPU acceleration on an amd64 host with `/dev/dri`, switch **Repository** to `ghcr.io/kwull/keystone-aio:latest-intel` (or `:edge-intel` before the next versioned release is tagged). Choose **Add another Path, Port, Variable, Label or Device**, select **Device**, and map `/dev/dri` to `/dev/dri`. At startup, the container grants the Keystone user the numeric groups of the mapped render and card devices automatically.
 
 The template's advanced acceleration fields use `config.yaml` when left blank. Set **Acceleration provider** to `auto` for automatic inference provider selection and **FFmpeg hardware acceleration** to `auto` to enable AI Port hardware video decode, or set those options in the acceleration section of `config.yaml`.
 
@@ -477,8 +479,8 @@ The [Home Assistant OS app](#home-assistant-os) uses the Intel image on amd64 an
 For **Docker Compose**, run these commands in your Keystone Compose directory on a Linux amd64 host with a `/dev/dri/renderD*` device. Use the current setup script so it can record the render device's owning group as `KEYSTONE_RENDER_GID` in `.env`.
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/seeARMS/keystone/main/docker-compose.intel.yml
-curl -fsSLO https://raw.githubusercontent.com/seeARMS/keystone/main/scripts/setup-compose.py
+curl -fsSLO https://raw.githubusercontent.com/Kwull/keystone/main/docker-compose.intel.yml
+curl -fsSLO https://raw.githubusercontent.com/Kwull/keystone/main/scripts/setup-compose.py
 python3 setup-compose.py
 docker compose -f docker-compose.yml -f docker-compose.intel.yml up -d
 ```
@@ -689,7 +691,7 @@ The all-in-one image can also [use an existing PostgreSQL server](#use-an-existi
 <details>
 <summary>Networking requirements for Kubernetes, macvlan, and LoadBalancer setups</summary>
 
-1. **Use one IP for adoption and search.** Protect expects TCP `8080` (AI Key), `5432` (PostgreSQL), and `443` (when AI Port is enabled) on the same IP. Give `ghcr.io/seearms/keystone-aio` a dedicated LAN IP with Docker `macvlan` or a Multus network attachment. On Kubernetes, you can also expose one Pod through a `LoadBalancer` Service, using the all-in-one image or separate Keystone and PostgreSQL containers in that Pod. With MetalLB or Cilium BGP, set `externalTrafficPolicy: Local` so PostgreSQL sees Protect's real source IP.
+1. **Use one IP for adoption and search.** Protect expects TCP `8080` (AI Key), `5432` (PostgreSQL), and `443` (when AI Port is enabled) on the same IP. Give `ghcr.io/kwull/keystone-aio` a dedicated LAN IP with Docker `macvlan` or a Multus network attachment. On Kubernetes, you can also expose one Pod through a `LoadBalancer` Service, using the all-in-one image or separate Keystone and PostgreSQL containers in that Pod. With MetalLB or Cilium BGP, set `externalTrafficPolicy: Local` so PostgreSQL sees Protect's real source IP.
 2. **Advertise the IP Protect can reach.** Without `hostNetwork: true`, set `device.advertise_ip` (`KEYSTONE_DEVICE_ADVERTISE_IP`) to the external IP, such as the LoadBalancer IP or the dedicated LAN IP. This keeps Keystone from advertising an internal pod IP.
 3. **Give discovery a path to the LAN.** UDP `10001` broadcast discovery needs Layer 2 reachability to Protect. Use `hostNetwork`, Multus, or Docker `macvlan` on Protect's LAN for automatic discovery. If you only have routed access, use one of the [cross-VLAN adoption](#adopting-across-vlans) options above and allow the required connections in the table above.
 

@@ -1,6 +1,6 @@
 name: Docker
 
-# Publishes ghcr.io/seearms/keystone, keystone-postgres and keystone-aio (both in
+# Publishes ghcr.io/kwull/keystone, keystone-postgres and keystone-aio (both in
 # one container, for Unraid) for amd64 and arm64. main pushes :edge; a vX.Y.Z tag
 # pushes :X.Y.Z, :X.Y and :latest. Pull requests build the images without pushing.
 # Keystone and Keystone AIO also publish corresponding -intel tags for amd64.
@@ -44,7 +44,7 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     env: &image-env
-      IMAGE: ghcr.io/seearms/${{ matrix.image.name }}
+      IMAGE: ghcr.io/kwull/${{ matrix.image.name }}
 
     steps:
       - uses: actions/checkout@v4

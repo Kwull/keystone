@@ -2,7 +2,7 @@
 # Install or update Keystone on Debian 13+ or Ubuntu 24.04+, such as a Proxmox LXC
 # container or a VM. Run it as root on that machine:
 #
-#   bash -c "$(curl -fsSL https://raw.githubusercontent.com/seeARMS/keystone/main/scripts/install.sh)"
+#   bash -c "$(curl -fsSL https://raw.githubusercontent.com/Kwull/keystone/main/scripts/install.sh)"
 #
 # It installs PostgreSQL with pgvector for Find Anything, Keystone in /opt/keystone,
 # its settings in /etc/keystone/config.yaml, and a `keystone` systemd service. Run it
@@ -26,6 +26,7 @@
 #                             or use CPU packages for new non-interactive installs.
 #   KEYSTONE_REF              Git tag or branch to install (default: the newest release)
 #   KEYSTONE_SRC              Install from this local checkout instead of GitHub
+#   KEYSTONE_REPO_URL         Git repository to install from (default: this fork)
 set -euo pipefail
 
 say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
@@ -495,7 +496,7 @@ write_unit() {
   write_if_changed "$UNIT" 0644 root:root <<EOF || true
 [Unit]
 Description=Keystone, a virtual AI Key and AI Port for UniFi Protect
-Documentation=https://github.com/seeARMS/keystone
+Documentation=https://github.com/Kwull/keystone
 After=network-online.target postgresql.service
 Wants=network-online.target postgresql.service
 
@@ -545,7 +546,7 @@ if [ "${KEYSTONE_INSTALL_LIB_ONLY:-0}" = 1 ]; then
   return 0
 fi
 
-REPO_URL=https://github.com/seeARMS/keystone.git
+REPO_URL=${KEYSTONE_REPO_URL:-https://github.com/Kwull/keystone.git}
 APP_DIR=/opt/keystone
 SRC_DIR=$APP_DIR/src
 VENV=$APP_DIR/venv
@@ -596,6 +597,8 @@ mkdir -p "$APP_DIR"
 if [ -n "${KEYSTONE_SRC:-}" ]; then
   rm -rf "$SRC_DIR"
   cp -a "$KEYSTONE_SRC" "$SRC_DIR"
+  # root installs from this tree below; a copy owned by the checkout's user stays writable by it.
+  chown -R root:root "$SRC_DIR"
 else
   ref=${KEYSTONE_REF:-$(GIT_TERMINAL_PROMPT=0 git ls-remote --tags --refs "$REPO_URL" 'v*' |
     sed 's|.*refs/tags/||' | sort -V | tail -n1 || true)}

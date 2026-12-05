@@ -63,12 +63,12 @@ jobs:
             docker compose -f docker-compose.yml -f docker-compose.intel.yml config --format json)
           jq -e --arg gid "$gid" '
             .services.keystone as $ks |
-            $ks.image == "ghcr.io/seearms/keystone:edge-intel" and
+            $ks.image == "ghcr.io/kwull/keystone:edge-intel" and
             ($ks.group_add | sort) == ([$gid, "109"] | sort) and
             ($ks.devices == ["/dev/dri:/dev/dri"] or
               ($ks.devices | map([.source, .target])) == [["/dev/dri", "/dev/dri"]]) and
             $ks.environment.KEYSTONE_ACCEL_FFMPEG_HWACCEL == "none" and
-            .services.postgres.image == "ghcr.io/seearms/keystone-postgres:edge"
+            .services.postgres.image == "ghcr.io/kwull/keystone-postgres:edge"
           ' <<<"$intel_json"
 
           echo '# Operator settings survive a rerun' >> config.yaml

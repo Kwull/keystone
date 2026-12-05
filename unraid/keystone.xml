@@ -1,14 +1,14 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>Keystone</Name>
-  <Repository>ghcr.io/seearms/keystone-aio:latest</Repository>
-  <Registry>https://github.com/seeARMS/keystone/pkgs/container/keystone-aio</Registry>
+  <Repository>ghcr.io/kwull/keystone-aio:latest</Repository>
+  <Registry>https://github.com/Kwull/keystone/pkgs/container/keystone-aio</Registry>
   <Network>br0</Network>
   <MyIP/>
   <Shell>bash</Shell>
   <Privileged>false</Privileged>
   <Support>https://github.com/seeARMS/keystone/issues</Support>
-  <Project>https://github.com/seeARMS/keystone</Project>
+  <Project>https://github.com/Kwull/keystone</Project>
   <Overview>A free, virtual AI Key and AI Port for UniFi Protect. Keystone brings plain-English Find Anything search, event descriptions, speech transcripts, license plate reading, face recognition, Enhance Face, and smart detections for third-party cameras into Protect.&#xD;
 &#xD;
 Give the container its own IP address on your LAN (Network Type br0 with a fixed IP), since Protect expects Keystone's ports, including 443 and 8080, at one address. Set your Protect controller's IP below, pick which features you want, then adopt the AI Key in UniFi Protect under UniFi Devices and enable Basic Understanding (on Protect 7.4+, toggle Basic Understanding Off then On and click Apply Changes, or use Selected Only; on Protect 7.3, enable Basic Object Recognition, AI Summary, and Speech-to-Text) under Protect → Settings → Intelligence.&#xD;
@@ -17,13 +17,13 @@ Find Anything, Speech-to-Text, License Plates, and Enhance Face are on by defaul
 &#xD;
 Find Anything uses the bundled PostgreSQL database by default. To use an existing server, open Advanced View and set External PostgreSQL host and password. See the README for database and network setup. Other settings are in config.yaml under the appdata path. Non-empty template fields override it.&#xD;
 &#xD;
-For Intel GPU acceleration, switch Repository to ghcr.io/seearms/keystone-aio:latest-intel (or :edge-intel before the next versioned release is tagged) and add a Device with /dev/dri as the host and container path. Keystone automatically adds the render and card device groups when it starts. For AI Port hardware video decode, set FFmpeg hardware acceleration to auto or set acceleration.ffmpeg_hwaccel to auto in config.yaml.&#xD;
+For Intel GPU acceleration, switch Repository to ghcr.io/kwull/keystone-aio:latest-intel (or :edge-intel before the next versioned release is tagged) and add a Device with /dev/dri as the host and container path. Keystone automatically adds the render and card device groups when it starts. For AI Port hardware video decode, set FFmpeg hardware acceleration to auto or set acceleration.ffmpeg_hwaccel to auto in config.yaml.&#xD;
 &#xD;
 AMD GPUs support out-of-the-box VA-API video decode for AI Port on the standard image. Add a Device with /dev/dri as the host and container path and keep FFmpeg hardware acceleration set to auto (the default). On multi-GPU hosts where the AMD GPU is not /dev/dri/renderD128, set acceleration.ffmpeg_device in config.yaml (or KEYSTONE_ACCEL_FFMPEG_DEVICE) to the AMD render node.</Overview>
   <Category>HomeAutomation: Security: Tools:Utilities</Category>
   <WebUI/>
-  <TemplateURL>https://raw.githubusercontent.com/seeARMS/keystone/main/unraid/keystone.xml</TemplateURL>
-  <Icon>https://raw.githubusercontent.com/seeARMS/keystone/main/docs/images/icon.png</Icon>
+  <TemplateURL>https://raw.githubusercontent.com/Kwull/keystone/main/unraid/keystone.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/Kwull/keystone/main/docs/images/icon.png</Icon>
   <ExtraParams/>
   <PostArgs/>
   <Requires>A UniFi Protect 7.3+ controller on your network with UniFi cameras (G4 and newer) or third-party ONVIF cameras. For optional event descriptions, configure a vision model served by Ollama, OpenAI, an OpenAI-compatible server, or Anthropic.</Requires>

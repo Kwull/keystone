@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <CommunityApplications>
   <Profile>Keystone is a free, open-source virtual AI Key and AI Port for UniFi Protect: plain-English search, event descriptions and third-party camera detections, run by open models on your own network.</Profile>
-  <Icon>https://raw.githubusercontent.com/seeARMS/keystone/main/docs/images/icon.png</Icon>
+  <Icon>https://raw.githubusercontent.com/Kwull/keystone/main/docs/images/icon.png</Icon>
   <WebPage>https://keystone.armstr.ng</WebPage>
 </CommunityApplications>

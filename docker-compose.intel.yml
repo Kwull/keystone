@@ -1,7 +1,7 @@
 services:
   keystone:
     # Set KEYSTONE_IMAGE_TAG=edge in .env to pull :edge-intel before the next versioned release is tagged.
-    image: ghcr.io/seearms/keystone:${KEYSTONE_IMAGE_TAG:-latest}-intel
+    image: ghcr.io/kwull/keystone:${KEYSTONE_IMAGE_TAG:-latest}-intel
     # For a local build, run docker build --target intel -t keystone-intel:local .
     # and set image: keystone-intel:local above.
     devices:

@@ -27,7 +27,7 @@ name: keystone-aiport-2
 
 services:
   keystone-aiport-2:
-    image: ghcr.io/seearms/keystone:${KEYSTONE_IMAGE_TAG:-latest}
+    image: ghcr.io/kwull/keystone:${KEYSTONE_IMAGE_TAG:-latest}
     container_name: ${KEYSTONE_AIPORT_CONTAINER:-keystone-aiport-2}
     restart: unless-stopped
     cap_drop:

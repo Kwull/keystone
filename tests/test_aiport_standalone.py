@@ -387,7 +387,7 @@ def test_compose_aiport_template_is_valid_standalone_macvlan_config():
     compose = yaml.safe_load((REPO_ROOT / "docker-compose.aiport.yml").read_text(encoding="utf-8"))
     assert compose["name"] == "keystone-aiport-2"
     svc = compose["services"]["keystone-aiport-2"]
-    assert svc["image"].startswith("ghcr.io/seearms/keystone:")
+    assert svc["image"].startswith("ghcr.io/kwull/keystone:")
     assert svc["cap_add"] == ["NET_BIND_SERVICE"]
     assert svc["environment"]["KEYSTONE_DEVICE_ENABLED"] == "false"
     assert svc["environment"]["KEYSTONE_AIPORT_ENABLED"] == "true"

@@ -1,0 +1,8 @@
+# Actions are referenced by tag. Weekly update PRs keep them current; review each one
+# before merging, since the publishing jobs have package write access.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

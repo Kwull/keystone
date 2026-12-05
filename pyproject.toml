@@ -53,8 +53,8 @@ openvino = [
 keystone = "keystone.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/seeARMS/keystone"
-Repository = "https://github.com/seeARMS/keystone"
+Homepage = "https://github.com/Kwull/keystone"
+Repository = "https://github.com/Kwull/keystone"
 Issues = "https://github.com/seeARMS/keystone/issues"
 
 [tool.setuptools.packages.find]
