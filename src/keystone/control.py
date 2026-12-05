@@ -28,6 +28,7 @@ from .auth import (
     hash_password_sync,
     is_controller_peer,
     matches_controller_hosts,
+    postgres_scram_verifier,
     resolve_controller_ips,
     verify_credential_sync,
 )
@@ -1231,10 +1232,23 @@ class ControlService:
                     proc.kill()
                 await proc.wait()
 
+    @staticmethod
+    def _password_sync_sql(new_password: str) -> str:
+        """Build the psql script that gives the unifi-protect role the rotated password."""
+        if new_password.isascii() and new_password.isprintable():
+            secret = postgres_scram_verifier(new_password)
+            return f"ALTER ROLE \"unifi-protect\" WITH PASSWORD '{secret}';\n"
+        # SASLprep can rewrite a non-ASCII password, so the server has to derive that verifier
+        # from the plaintext. Doubled quotes are only a complete escape with standard strings.
+        escaped = new_password.replace("'", "''")
+        return (
+            "SET standard_conforming_strings = on;\n"
+            f"ALTER ROLE \"unifi-protect\" WITH PASSWORD '{escaped}';\n"
+        )
+
     async def _sync_postgres_password(self, new_password: str) -> None:
         """Sync rotated Protect device password to PostgreSQL unifi-protect role."""
-        escaped = new_password.replace("'", "''")
-        sql = f"ALTER ROLE \"unifi-protect\" WITH PASSWORD '{escaped}';\n"
+        sql = self._password_sync_sql(new_password)
         cmd, env = self._build_psql_command(
             self.config.device.postgres_admin_url, self.config.device.psql_path
         )

@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
+import hmac
 import io
 import os
+import re
 import subprocess
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from aiohttp.test_utils import make_mocked_request
@@ -18,11 +23,13 @@ from keystone.auth import (
     AuthRateLimiter,
     is_controller_peer,
     matches_controller_hosts,
+    postgres_scram_verifier,
     sha512_crypt,
     verify_sha512_crypt,
 )
-from keystone.config import Config
+from keystone.config import Config, NotifierConfig
 from keystone.control import CommandError, ControlService, DeviceStateStore
+from keystone.notifier import EventNotifier
 
 
 def test_sha512_crypt_drepper_reference_vectors():
@@ -46,6 +53,76 @@ def test_sha512_crypt_drepper_reference_vectors():
         assert verify_sha512_crypt(pw + "!", expected) is False
     assert verify_sha512_crypt("x", "$6$rounds=99999999$salt$" + "a" * 86) is False
     assert verify_sha512_crypt("x", "not-a-crypt-hash") is False
+
+
+def test_postgres_scram_verifier_matches_the_rfc7677_exchange():
+    # RFC 7677 section 3: user "user", password "pencil".
+    auth_message = (
+        b"n=user,r=rOprNGfwEbeRWgbNEkqO,"
+        b"r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096,"
+        b"c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0"
+    )
+    client_proof = base64.b64decode("dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=")
+    server_signature = "6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4="
+
+    verifier = postgres_scram_verifier("pencil", salt=base64.b64decode("W22ZaJ0SNY7soEsUEjb6gQ=="))
+    scheme, params, keys = verifier.split("$")
+    assert (scheme, params) == ("SCRAM-SHA-256", "4096:W22ZaJ0SNY7soEsUEjb6gQ==")
+    stored_key, server_key = (base64.b64decode(part) for part in keys.split(":"))
+
+    signed = hmac.digest(server_key, auth_message, "sha256")
+    assert base64.b64encode(signed).decode() == server_signature
+    client_signature = hmac.digest(stored_key, auth_message, "sha256")
+    client_key = bytes(a ^ b for a, b in zip(client_proof, client_signature, strict=True))
+    assert hashlib.sha256(client_key).digest() == stored_key
+    # A fresh salt every time.
+    assert postgres_scram_verifier("pencil") != postgres_scram_verifier("pencil")
+
+
+def test_postgres_password_sync_never_puts_an_ascii_password_in_sql():
+    password = "x\\'; CREATE ROLE pwned SUPERUSER; --"
+    sql = ControlService._password_sync_sql(password)
+    assert re.fullmatch(
+        r"""ALTER ROLE "unifi-protect" WITH PASSWORD 'SCRAM-SHA-256\$4096:[A-Za-z0-9+/=]+"""
+        r"""\$[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+';\n""",
+        sql,
+    )
+
+    # SASLprep can change a non-ASCII password, so PostgreSQL derives that verifier itself.
+    sql = ControlService._password_sync_sql("pässword'; DROP ROLE x; --")
+    assert sql == (
+        "SET standard_conforming_strings = on;\n"
+        """ALTER ROLE "unifi-protect" WITH PASSWORD 'pässword''; DROP ROLE x; --';\n"""
+    )
+
+
+async def test_mqtt_topic_keeps_a_camera_id_to_one_level(monkeypatch: pytest.MonkeyPatch):
+    topics: list[str] = []
+
+    class Client:
+        def __init__(self, **_kwargs) -> None:
+            pass
+
+        async def __aenter__(self) -> Client:
+            return self
+
+        async def __aexit__(self, *_exc) -> None:
+            return None
+
+        async def publish(self, topic: str, _payload: str, retain: bool = False) -> None:
+            topics.append(topic)
+
+    monkeypatch.setitem(sys.modules, "aiomqtt", SimpleNamespace(Client=Client))
+    notifier = EventNotifier(NotifierConfig(mqtt_host="192.0.2.5", mqtt_topic_prefix="keystone/"))
+    for camera_id in ("65a1b2c3d4e5f60718293a4b", "../+/#", ""):
+        await notifier.notify(
+            camera_id=camera_id, event_id="event", description="", tags=[], attributes={}
+        )
+    assert topics == [
+        "keystone/events/65a1b2c3d4e5f60718293a4b",
+        "keystone/events/..____",
+        "keystone/events/unknown",
+    ]
 
 
 def test_controller_peer_normalization():

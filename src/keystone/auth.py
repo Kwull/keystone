@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import hmac
 import ipaddress
@@ -19,6 +20,7 @@ _CRYPT64 = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 _SHA512_CRYPT_DEFAULT_ROUNDS = 5000
 _SHA512_CRYPT_MIN_ROUNDS = 1000
 _SHA512_CRYPT_MAX_ROUNDS = 1_000_000
+_SCRAM_ITERATIONS = 4096  # PostgreSQL's own default (scram_iterations)
 _SHA512_CRYPT_TRANSPOSE = (
     (0, 21, 42),
     (22, 43, 1),
@@ -139,6 +141,23 @@ def verify_sha512_crypt(password: str, hashed: str) -> bool:
         return False
     candidate = sha512_crypt(password, salt, rounds=rounds)
     return hmac.compare_digest(candidate, hashed)
+
+
+def postgres_scram_verifier(password: str, *, salt: bytes | None = None) -> str:
+    """Build the SCRAM-SHA-256 verifier PostgreSQL stores for ``password`` (RFC 5803 form).
+
+    The verifier holds only base64 and ``$:`` characters, so it is safe to place in an
+    ``ALTER ROLE ... PASSWORD`` literal and keeps the plaintext out of the server's logs.
+    """
+
+    def b64(raw: bytes) -> str:
+        return base64.b64encode(raw).decode("ascii")
+
+    salt = secrets.token_bytes(16) if salt is None else salt
+    salted = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, _SCRAM_ITERATIONS)
+    stored_key = hashlib.sha256(hmac.digest(salted, b"Client Key", "sha256")).digest()
+    server_key = hmac.digest(salted, b"Server Key", "sha256")
+    return f"SCRAM-SHA-256${_SCRAM_ITERATIONS}:{b64(salt)}${b64(stored_key)}:{b64(server_key)}"
 
 
 def hash_password_sync(username: str, new_password: str) -> dict[str, Any]:

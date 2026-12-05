@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from typing import Any
 
@@ -13,6 +14,9 @@ from .brand import APP_SLUG, USER_AGENT
 from .config import NotifierConfig
 
 LOG = logging.getLogger(__name__)
+
+# A camera ID becomes one MQTT topic level: "/" would add levels, "+" and "#" are wildcards.
+_MQTT_LEVEL_UNSAFE = re.compile(r"[^A-Za-z0-9_.:-]")
 
 
 class EventNotifier:
@@ -83,7 +87,8 @@ class EventNotifier:
         except ImportError:
             LOG.warning("MQTT configured but aiomqtt is not installed (`pip install -e \".[mqtt]\"`)")
             return
-        topic = f"{self.config.mqtt_topic_prefix.rstrip('/')}/events/{camera_id}"
+        level = _MQTT_LEVEL_UNSAFE.sub("_", camera_id) or "unknown"
+        topic = f"{self.config.mqtt_topic_prefix.rstrip('/')}/events/{level}"
         try:
             async with aiomqtt.Client(
                 hostname=self.config.mqtt_host,

@@ -93,6 +93,8 @@ def ensure_device_certificate(state_dir: Path, mac: str, advertise_ip: str) -> t
 
     fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "wb") as handle:
+        # The mode above only applies to a new file; a replaced key keeps its old one.
+        os.fchmod(handle.fileno(), 0o600)
         handle.write(key_bytes)
     cert_path.write_bytes(cert_bytes)
     os.chmod(cert_path, 0o644)
