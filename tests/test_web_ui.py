@@ -13,6 +13,7 @@ import hashlib
 import importlib.util
 import json
 import re
+import threading
 import time
 from collections import deque
 from io import BytesIO
@@ -451,6 +452,41 @@ async def test_worker_record_activity_populates_camera_name_and_runtime_merges(t
     merged = runtime.get_activity()
     assert [m["timestamp"] - base for m in merged] == [3000, 2500, 2000]
     runtime.history.close()
+
+
+async def test_status_refreshes_hardware_diagnostics_off_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe_threads: list[threading.Thread] = []
+
+    def probe(_accel, _ffmpeg_path) -> dict[str, Any]:
+        probe_threads.append(threading.current_thread())
+        return {"diagnostics": [f"probe {len(probe_threads)}"]}
+
+    def report() -> list[str]:
+        return runtime.get_status()["acceleration"]["diagnostics"]
+
+    monkeypatch.setattr("keystone.app.acceleration_diagnostics", probe)
+    cfg = Config(state_dir=tmp_path)
+    cfg.device.advertise_ip = "127.0.0.1"
+    runtime = KeystoneRuntime(cfg)
+    try:
+        assert report() == ["probe 1"]
+        assert report() == ["probe 1"]
+        assert len(probe_threads) == 1
+
+        # A stale report is still served while a worker thread probes again.
+        runtime._accel_report_at -= 3600
+        assert report() == ["probe 1"]
+        refresh = runtime._accel_refresh
+        assert refresh is not None
+        assert report() == ["probe 1"]
+        assert runtime._accel_refresh is refresh
+        await refresh
+        assert report() == ["probe 2"]
+        assert probe_threads[1] is not threading.current_thread()
+    finally:
+        runtime.history.close()
 
 
 def test_face_recognizer_status_tracks_rejection_reasons(tmp_path: Path) -> None:

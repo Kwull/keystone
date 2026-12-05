@@ -129,7 +129,12 @@ def test_permissions_allow_rw_checks_the_mode_bits_that_apply(tmp_path, monkeypa
         node.chmod(mode)
         assert hw_probe.permissions_allow_rw(node) is allowed, oct(mode)
 
-    monkeypatch.setattr(os, "getuid", lambda: st.st_uid)
+    owner = st.st_uid
+    if owner == 0:
+        # Root always has access, so the owner bits need a file owned by someone else.
+        owner = 1
+        os.chown(node, owner, -1)
+    monkeypatch.setattr(os, "getuid", lambda: owner)
     for mode, allowed in ((0o600, True), (0o066, False)):
         node.chmod(mode)
         assert hw_probe.permissions_allow_rw(node) is allowed, oct(mode)

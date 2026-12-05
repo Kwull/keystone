@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import errno
 import logging
+import time
 from typing import Any
 
 from aiohttp import web
@@ -43,6 +44,9 @@ from .web_ui import create_status_app
 from .worker import ACTIVITY_MAX_ITEMS, WorkerService
 
 LOG = logging.getLogger(__name__)
+
+# How long a status request may serve the last hardware report before it is probed again.
+_ACCEL_DIAGNOSTICS_TTL_S = 60.0
 
 
 class KeystoneRuntime:
@@ -110,6 +114,9 @@ class KeystoneRuntime:
         self.discovery: DiscoveryService | None = None
         self._mgmt_runner: web.AppRunner | None = None
         self._web_runner: web.AppRunner | None = None
+        self._accel_report: dict[str, Any] | None = None
+        self._accel_report_at = 0.0
+        self._accel_refresh: asyncio.Task[None] | None = None
 
     def get_status(self) -> dict[str, Any]:
         ai_key = self.config.device.enabled
@@ -251,9 +258,43 @@ class KeystoneRuntime:
                 }
                 for label, model in inference.items() if model["fellBack"]
             },
-            **acceleration_diagnostics(accel, self.config.ffmpeg_path),
+            **self._acceleration_report(),
             "gpuWatchdog": GPU_WATCHDOG.status(),
         }
+
+    def _probe_acceleration(self) -> None:
+        self._accel_report = acceleration_diagnostics(self.config.acceleration, self.config.ffmpeg_path)
+        self._accel_report_at = time.monotonic()
+
+    def _acceleration_report(self) -> dict[str, Any]:
+        """Hardware diagnostics for the status page, kept off the event loop.
+
+        A probe can run ffmpeg or a Python child for several seconds, and a failed VA-API
+        probe is retried every minute. Status requests therefore serve the last report and
+        refresh a stale one on a worker thread.
+        """
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if self._accel_report is None or loop is None:
+            self._probe_acceleration()
+        elif (
+            time.monotonic() - self._accel_report_at >= _ACCEL_DIAGNOSTICS_TTL_S
+            and (self._accel_refresh is None or self._accel_refresh.done())
+        ):
+            self._accel_refresh = loop.create_task(
+                self._refresh_acceleration(), name="keystone-accel-diagnostics"
+            )
+        assert self._accel_report is not None
+        return self._accel_report
+
+    async def _refresh_acceleration(self) -> None:
+        try:
+            await asyncio.to_thread(self._probe_acceleration)
+        except Exception:
+            LOG.exception("Hardware diagnostics refresh failed; keeping the last report")
+            self._accel_report_at = time.monotonic()
 
     def get_activity(self) -> list[dict[str, Any]]:
         return self.history.latest_activity()
@@ -471,9 +512,7 @@ class KeystoneRuntime:
 
         # 2. Start optional status web UI
         if self.config.web.enabled:
-            await asyncio.to_thread(
-                acceleration_diagnostics, self.config.acceleration, self.config.ffmpeg_path,
-            )
+            await asyncio.to_thread(self._probe_acceleration)
             ui_app = create_status_app(
                 self.get_status,
                 lambda: list(self.worker.recent_events) if self.worker else [],
@@ -612,6 +651,10 @@ class KeystoneRuntime:
         if self._web_runner is not None:
             await self._web_runner.cleanup()
             self._web_runner = None
+        if self._accel_refresh is not None:
+            # The probe thread cannot be interrupted; it ends on its own subprocess timeouts.
+            await asyncio.gather(self._accel_refresh, return_exceptions=True)
+            self._accel_refresh = None
         if self.enhancer is not None:
             await self.enhancer.close()
         if self.vision is not None:
