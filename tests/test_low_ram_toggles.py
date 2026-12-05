@@ -756,3 +756,20 @@ def test_detector_sampling_and_threads_are_validated(tmp_path, monkeypatch):
         with pytest.raises(ValueError, match=message):
             load_config()
         monkeypatch.setenv(name, "1")
+
+
+def test_keyframes_only_analysis_skips_decoding_other_frames(monkeypatch):
+    def build(**kwargs):
+        return build_analyzer_ffmpeg_args(
+            ffmpeg_path="ffmpeg", stream_url="rtsp://192.0.2.10/s1", detect_fps=1.0,
+            analyze_max_width=960, **kwargs,
+        )
+
+    assert "-skip_frame" not in build()
+    args = build(keyframes_only=True)
+    # A decoder option, so it must come before the input it applies to.
+    assert args[args.index("-skip_frame") : args.index("-i")] == ["-skip_frame", "nokey"]
+
+    monkeypatch.setenv("KEYSTONE_AIPORT_ANALYZE_KEYFRAMES_ONLY", "true")
+    assert load_config().aiport.analyze_keyframes_only is True
+    assert load_config(use_env=False).aiport.analyze_keyframes_only is False

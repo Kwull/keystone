@@ -333,6 +333,9 @@ class AiPortConfig:
     detect_fps: float = 1.0
     camera_clock: str = ""  # Experimental: ALL or one Protect camera device ID
     analyze_max_width: int = 960  # Analyzer frame width cap (never upscales); min 320
+    # Decode only keyframes for analysis: 10% -> 1% of a core for a 1080p25 camera with a 1 s
+    # I-frame interval. Frames then come at the camera's I-frame interval, so set it to 1 s.
+    analyze_keyframes_only: bool = False
     # Width of the frames smart-detection snapshots are cropped from (never upscales). Above
     # analyze_max_width, ffmpeg also emits frames at this width; at or below it (or 0), snapshots
     # use the analyzer frames.
@@ -598,6 +601,8 @@ class Config:
                 f"aiport.snapshot_max_width must be 0 or >= {MIN_ANALYZE_WIDTH} (got {snapshot_width})"
             )
         self.aiport.snapshot_max_width = snapshot_width - (snapshot_width % 2)
+        if isinstance(self.aiport.analyze_keyframes_only, str):
+            self.aiport.analyze_keyframes_only = _as_bool(self.aiport.analyze_keyframes_only)
         fps = float(self.aiport.detect_fps)
         if not 0.1 <= fps <= 30:
             raise ValueError("aiport.detect_fps must be between 0.1 and 30")
@@ -916,6 +921,7 @@ def load_config(config_path: str | Path | None = None, *, use_env: bool = True) 
         ("AIPORT_DETECTOR_THREADS", cfg.aiport, "detector_threads", int),
         ("AIPORT_CAMERA_CLOCK", cfg.aiport, "camera_clock", str),
         ("AIPORT_ANALYZE_MAX_WIDTH", cfg.aiport, "analyze_max_width", int),
+        ("AIPORT_ANALYZE_KEYFRAMES_ONLY", cfg.aiport, "analyze_keyframes_only", _as_bool),
         ("AIPORT_SNAPSHOT_MAX_WIDTH", cfg.aiport, "snapshot_max_width", int),
         ("AIPORT_AUDIO_VAD_ENABLED", cfg.aiport, "audio_vad_enabled", _as_bool),
         ("AIPORT_AUDIO_VAD_MODEL_DIR", cfg.aiport, "audio_vad_model_dir", str),

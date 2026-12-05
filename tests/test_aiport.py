@@ -1818,6 +1818,41 @@ async def test_analyzer_stamps_detection_before_slow_inference(tmp_path, monkeyp
         assert events[0]["descriptors"][0]["trackerID"] == events[2]["descriptors"][0]["trackerID"]
 
 
+async def test_analyzer_skips_frames_queued_too_long(tmp_path, monkeypatch):
+    svc, cam = _analyzer_camera(tmp_path)
+    svc.config.acceleration.ffmpeg_hwaccel = "none"
+    monkeypatch.setattr(svc, "_send_msg", AsyncMock(return_value=True))
+    # The first frame seeds the baseline. Ten more then arrive at once, as after a slow
+    # detection: at 1 fps the four more than five seconds old are skipped.
+    chunks = iter([_make_jpeg((0, 0, 0)), b"".join(_make_jpeg((i * 20, 0, 0)) for i in range(10))])
+
+    async def next_frame(_size):
+        chunk = next(chunks, b"")
+        if not chunk:
+            svc._cameras.clear()
+        return chunk
+
+    analyzed: list[bytes] = []
+
+    async def detect(frame):
+        analyzed.append(frame)
+        return []
+
+    monkeypatch.setattr(svc.detector, "detect", detect)
+    monkeypatch.setattr(aiport.MotionGate, "has_motion", lambda self, frame: True)
+    proc = SimpleNamespace(
+        stdout=SimpleNamespace(read=next_frame), stderr=None, returncode=0, wait=AsyncMock(return_value=0)
+    )
+    launched = AsyncMock(return_value=proc)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", launched)
+    await svc._analyze_camera_loop(cam)
+
+    assert launched.await_args.kwargs["limit"] == aiport.ANALYZER_READ_LIMIT
+    assert len(analyzed) == 1 + 6
+    assert analyzed[-1] == _make_jpeg((180, 0, 0))
+    assert (cam.frames_analyzed, cam.frames_skipped) == (11, 4)
+
+
 async def test_analyzer_tracks_snapshot_resolution_frames(tmp_path, monkeypatch):
     svc, cam = _analyzer_camera(tmp_path)
     svc.config.acceleration.ffmpeg_hwaccel = "none"

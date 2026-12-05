@@ -47,7 +47,12 @@ Environment equivalents use the `KEYSTONE_` prefix, for example
 
 - Main stream in H.264 at 1080p or lower. The analyzer decodes the full main stream at its
   full frame rate to sample one frame a second: about 13-15% of a core per 1080p25 camera,
-  whether or not anything moves. This is the largest fixed cost per camera.
+  whether or not anything moves. This is the largest fixed cost per camera (see below).
+- Set the camera's I-frame (keyframe) interval to 1 second and turn on
+  `aiport.analyze_keyframes_only: true` (`KEYSTONE_AIPORT_ANALYZE_KEYFRAMES_ONLY=true`).
+  The analyzer then decodes only keyframes: measured 10.1% -> 1.1% of a core for a
+  1080p25 camera, same frames out. With a longer interval it samples less often than
+  `detect_fps`.
 - Each camera is read over three RTSP sessions (relay, analyzer, audio). Check your camera's
   session limit.
 

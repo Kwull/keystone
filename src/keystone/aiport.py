@@ -92,6 +92,8 @@ from .worker import ACTIVITY_MAX_ITEMS, append_activity
 
 LOG = logging.getLogger(__name__)
 CAMERA_NAME_REFRESH_SECONDS = 300
+ANALYZER_READ_LIMIT = 4 * 1024 * 1024  # About 40 s of 960 px frames at 1 fps
+ANALYZER_MAX_BACKLOG_S = 5.0  # Older queued frames are skipped, not analyzed late
 ANALYZER_DECODE_THREADS = 2  # Keeps up with a 4K stream; one is enough for 1080p
 
 
@@ -122,6 +124,7 @@ class PairedCameraState:
     latest_frame: bytes = b""
     events_emitted: int = 0
     frames_analyzed: int = 0
+    frames_skipped: int = 0  # Queued too long while detection was busy, so not analyzed
     analyzer_timeline_ms: float = 0.0
     analyzer_disconnected_at: float | None = None
     enabled_audio_types: set[str] = field(default_factory=set)  # Protect ChangeAudioEventsSettings
@@ -264,6 +267,7 @@ def build_analyzer_ffmpeg_args(
     videotoolbox_format: str = "nv12",
     snapshot_max_width: int = 0,
     snapshot_fd: int | None = None,
+    keyframes_only: bool = False,
 ) -> list[str]:
     """Build the AI Port analyzer ffmpeg command (with optional hardware decode).
 
@@ -319,6 +323,9 @@ def build_analyzer_ffmpeg_args(
         snapshot_max_width=snapshot_max_width if snapshot_fd is not None else 0,
     )
     jpeg_pipe = ["-threads", "1", "-f", "image2pipe", "-vcodec", "mjpeg"]
+    if keyframes_only:
+        # Decode only keyframes: a fraction of the CPU, sampled at the camera's I-frame interval.
+        args.extend(["-skip_frame", "nokey"])
     args.extend(["-i", stream_url])
     if snapshot_fd is None:
         args.extend(["-an", "-vf", video_filter, "-q:v", "4", *jpeg_pipe, "pipe:1"])
@@ -712,6 +719,7 @@ class AiPortService:
                     "channels": cam.relay.channel_status() if cam.relay else {},
                     "bytesSent": cam.relay.bytes_sent if cam.relay else 0,
                     "framesAnalyzed": cam.frames_analyzed,
+                    "framesSkipped": cam.frames_skipped,
                     "eventsEmitted": cam.events_emitted,
                     "enabledTypes": sorted(cam.enabled_types),
                     "audioSpeakEnabled": cam.audio_speak_enabled,
@@ -2987,6 +2995,7 @@ class AiPortService:
                     videotoolbox_format=videotoolbox_format,
                     snapshot_max_width=snapshot_width,
                     snapshot_fd=snapshot_frames.write_fd if snapshot_frames else None,
+                    keyframes_only=self.config.aiport.analyze_keyframes_only,
                 )
                 if use_camera_clock:
                     camera_clock = CameraClock()
@@ -2999,6 +3008,10 @@ class AiPortService:
                     *args,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
+                    # Room for the frames that arrive while detection runs: with the 64 KiB
+                    # default, ffmpeg blocks on a full pipe, stops reading the camera and
+                    # every later frame is analyzed late.
+                    limit=ANALYZER_READ_LIMIT,
                     **({"pass_fds": pass_fds} if pass_fds else {}),
                 )
                 if probe_fds:
@@ -3023,14 +3036,15 @@ class AiPortService:
 
                 while self._cameras.get(cam.device_id) is cam:
                     read_started_at = time.monotonic()
-                    chunk = await asyncio.wait_for(proc.stdout.read(65536), timeout=30.0)
+                    chunk = await asyncio.wait_for(proc.stdout.read(ANALYZER_READ_LIMIT), timeout=30.0)
                     if not chunk:
                         rc = await asyncio.wait_for(proc.wait(), timeout=2.0)
                         break
                     read_wait_ms += (time.monotonic() - read_started_at) * 1000
                     read_started_at = None
                     buf.extend(chunk)
-                    for frame in iter_jpeg_frames(buf):
+                    frames = list(iter_jpeg_frames(buf))
+                    for index, frame in enumerate(frames):
                         if frames_this_run == 0:
                             cam.hwaccel_backend = hwaccel
                             retrying_videotoolbox_format = False
@@ -3077,6 +3091,12 @@ class AiPortService:
                                 read_clock_epoch = object()
                                 read_clock_offset_ms = wall_offset_ms
                             clock_epoch = read_clock_epoch
+                        if (len(frames) - 1 - index) / detect_fps > ANALYZER_MAX_BACKLOG_S:
+                            # Detection fell this far behind. Keep the clocks and counters for
+                            # the frame but skip analysis, so events catch up with the camera
+                            # instead of trailing further behind on every frame.
+                            cam.frames_skipped += 1
+                            continue
                         has_motion = motion_gate.has_motion(frame)
                         if not baseline_seeded:
                             baseline_seeded = True
