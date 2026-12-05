@@ -640,11 +640,23 @@ class GpuWatchdog:
 GPU_WATCHDOG = GpuWatchdog()
 
 
+def release_idle_threads(opts: Any) -> None:
+    """Make a session's worker threads sleep between runs instead of spinning.
+
+    Spinning shaves a wake-up off back-to-back runs. Keystone runs each model a few times a
+    second at most, with several sessions sharing the cores, so the spin only burns CPU:
+    measured on 4 cores, YOLOX-tiny used 25% less CPU per run without it, and YOLOX-M 20%
+    less at 4 threads, for a few ms of latency.
+    """
+    opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+
+
 def _make_session_options(ort: Any, threads: int) -> Any:
     opts = ort.SessionOptions()
     opts.intra_op_num_threads = max(1, int(threads))
     opts.inter_op_num_threads = 1
     opts.log_severity_level = 3
+    release_idle_threads(opts)
     opt_level = getattr(ort, "GraphOptimizationLevel", None)
     if opt_level is not None and hasattr(opt_level, "ORT_ENABLE_ALL"):
         opts.graph_optimization_level = opt_level.ORT_ENABLE_ALL

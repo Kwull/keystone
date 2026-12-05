@@ -598,6 +598,14 @@ class Config:
                 f"aiport.snapshot_max_width must be 0 or >= {MIN_ANALYZE_WIDTH} (got {snapshot_width})"
             )
         self.aiport.snapshot_max_width = snapshot_width - (snapshot_width % 2)
+        fps = float(self.aiport.detect_fps)
+        if not 0.1 <= fps <= 30:
+            raise ValueError("aiport.detect_fps must be between 0.1 and 30")
+        self.aiport.detect_fps = fps
+        threads = int(self.aiport.detector_threads)
+        if not 1 <= threads <= 16:
+            raise ValueError("aiport.detector_threads must be between 1 and 16")
+        self.aiport.detector_threads = threads
         reentry = float(self.aiport.reentry_seconds)
         if not 0 <= reentry <= 60:
             raise ValueError("aiport.reentry_seconds must be between 0 and 60")
@@ -905,6 +913,7 @@ def load_config(config_path: str | Path | None = None, *, use_env: bool = True) 
         ("AIPORT_DETECTOR_VARIANT", cfg.aiport, "detector_variant", str),
         ("AIPORT_REENTRY_SECONDS", cfg.aiport, "reentry_seconds", float),
         ("AIPORT_DETECT_FPS", cfg.aiport, "detect_fps", float),
+        ("AIPORT_DETECTOR_THREADS", cfg.aiport, "detector_threads", int),
         ("AIPORT_CAMERA_CLOCK", cfg.aiport, "camera_clock", str),
         ("AIPORT_ANALYZE_MAX_WIDTH", cfg.aiport, "analyze_max_width", int),
         ("AIPORT_SNAPSHOT_MAX_WIDTH", cfg.aiport, "snapshot_max_width", int),

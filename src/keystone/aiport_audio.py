@@ -36,7 +36,7 @@ from .config import (
     DEFAULT_AUDIO_VAD_MIN_DBFS,
     DEFAULT_AUDIO_VAD_YAMNET_THRESHOLD,
 )
-from .ort_runtime import guard_session
+from .ort_runtime import guard_session, release_idle_threads
 
 LOG = logging.getLogger(__name__)
 
@@ -1334,6 +1334,7 @@ class SileroVadDetector:
         opts.intra_op_num_threads = self.threads
         opts.inter_op_num_threads = 1
         opts.log_severity_level = 3
+        release_idle_threads(opts)
         session = ort.InferenceSession(str(path), sess_options=opts, providers=["CPUExecutionProvider"])
         return guard_session(session, label="aiport:vad", provider="CPUExecutionProvider")
 
@@ -1570,6 +1571,7 @@ class YamnetAudioClassifier:
         opts.intra_op_num_threads = self.threads
         opts.inter_op_num_threads = 1
         opts.log_severity_level = 3
+        release_idle_threads(opts)
         session = ort.InferenceSession(str(path), sess_options=opts, providers=["CPUExecutionProvider"])
         return guard_session(session, label="aiport:yamnet", provider="CPUExecutionProvider")
 

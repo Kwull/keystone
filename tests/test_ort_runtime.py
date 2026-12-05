@@ -90,6 +90,10 @@ class _FakeOrtEnv:
                 self.inter_op_num_threads = 0
                 self.log_severity_level = 0
                 self.graph_optimization_level = None
+                self.config_entries: dict[str, str] = {}
+
+            def add_session_config_entry(self, key: str, value: str) -> None:
+                self.config_entries[key] = value
 
         class InferenceSession:
             def __init__(
@@ -297,6 +301,8 @@ def test_create_onnx_session_openvino_auto_and_cache_dir(
         {},
     ]
     assert call["opts"].intra_op_num_threads == 4
+    # Idle worker threads sleep instead of spinning between runs.
+    assert call["opts"].config_entries == {"session.intra_op.allow_spinning": "0"}
     assert call["opts"].inter_op_num_threads == 1
     assert call["opts"].graph_optimization_level == 99
     assert sess.get_providers() == [OPENVINO_EP, CPU_EP]
@@ -373,6 +379,10 @@ def test_create_onnx_session_retries_without_load_config_on_older_openvino(
                 self.inter_op_num_threads = 0
                 self.log_severity_level = 0
                 self.graph_optimization_level = None
+                self.config_entries: dict[str, str] = {}
+
+            def add_session_config_entry(self, key: str, value: str) -> None:
+                self.config_entries[key] = value
 
         class InferenceSession:
             def __init__(
@@ -423,6 +433,10 @@ def test_create_onnx_session_retries_on_silent_cpu_fallback_from_load_config(
                 self.inter_op_num_threads = 0
                 self.log_severity_level = 0
                 self.graph_optimization_level = None
+                self.config_entries: dict[str, str] = {}
+
+            def add_session_config_entry(self, key: str, value: str) -> None:
+                self.config_entries[key] = value
 
         class InferenceSession:
             def __init__(
@@ -475,6 +489,10 @@ def test_create_onnx_session_falls_back_to_cpu_when_retry_also_fails(
                 self.inter_op_num_threads = 0
                 self.log_severity_level = 0
                 self.graph_optimization_level = None
+                self.config_entries: dict[str, str] = {}
+
+            def add_session_config_entry(self, key: str, value: str) -> None:
+                self.config_entries[key] = value
 
         class InferenceSession:
             def __init__(

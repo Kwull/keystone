@@ -1,10 +1,14 @@
 # Build images from this checkout instead of pulling from GitHub Container Registry:
 #   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+# pull_policy keeps "docker compose pull" from replacing the local build with the published
+# image that shares its name.
 services:
   postgres:
     build:
       context: .
       dockerfile: docker/Dockerfile.postgres
+    pull_policy: build
 
   keystone:
     build: .
+    pull_policy: build

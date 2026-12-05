@@ -158,6 +158,9 @@ class _FakeOrt:
             intra_op_num_threads = 1
             log_severity_level = 0
 
+            def add_session_config_entry(self, key: str, value: str) -> None:
+                pass
+
         class _Input:
             def __init__(self, name: str) -> None:
                 self.name = name
@@ -434,7 +437,12 @@ def test_snapshot_output_keeps_detector_output_last_for_camera_clock():
         snapshot_max_width=1920,
         snapshot_fd=7,
     )
-    jpeg = ["-f", "image2pipe", "-vcodec", "mjpeg"]
+    jpeg = ["-threads", "1", "-f", "image2pipe", "-vcodec", "mjpeg"]
+    # One thread per filter graph and encoder, two for the decoder: ffmpeg's per-core
+    # defaults cost about 80 MB more per camera for the same frames.
+    before_input = args[: args.index("-i")]
+    assert before_input[-2:] == ["-threads", "2"]
+    assert "-filter_threads" in before_input and "-filter_complex_threads" in before_input
     assert args[args.index("-i") :] == [
         "-i", "rtsp://192.0.2.10/s1",
         "-filter_complex", analyzer_video_filter(1.0, 960, snapshot_max_width=1920),
@@ -731,3 +739,20 @@ async def test_real_int8_stays_compatible_with_fp32():
     assert float(np.dot(t32, t8)) > 0.98
     await fp32.close()
     await int8.close()
+
+
+def test_detector_sampling_and_threads_are_validated(tmp_path, monkeypatch):
+    monkeypatch.setenv("KEYSTONE_AIPORT_DETECTOR_THREADS", "1")
+    monkeypatch.setenv("KEYSTONE_AIPORT_DETECT_FPS", "0.5")
+    cfg = load_config()
+    assert (cfg.aiport.detector_threads, cfg.aiport.detect_fps) == (1, 0.5)
+
+    # Zero used to reach ffmpeg as fps=0 and divide by zero in the analyzer loop.
+    for name, value, message in (
+        ("KEYSTONE_AIPORT_DETECT_FPS", "0", "aiport.detect_fps"),
+        ("KEYSTONE_AIPORT_DETECTOR_THREADS", "0", "aiport.detector_threads"),
+    ):
+        monkeypatch.setenv(name, value)
+        with pytest.raises(ValueError, match=message):
+            load_config()
+        monkeypatch.setenv(name, "1")

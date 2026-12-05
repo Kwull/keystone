@@ -91,6 +91,7 @@ from .worker import ACTIVITY_MAX_ITEMS, append_activity
 
 LOG = logging.getLogger(__name__)
 CAMERA_NAME_REFRESH_SECONDS = 300
+ANALYZER_DECODE_THREADS = 2  # Keeps up with a 4K stream; one is enough for 1080p
 
 
 def _camera_key(device_id: str) -> str:
@@ -274,8 +275,17 @@ def build_analyzer_ffmpeg_args(
         "-hide_banner",
         "-loglevel",
         "error",
+        # ffmpeg sizes every pool to the core count: 30 threads and 173 MB per camera for a
+        # filter graph that emits one small frame a second. Capped, the same frames cost
+        # about 90 MB and no more CPU.
+        "-filter_threads",
+        "1",
+        "-filter_complex_threads",
+        "1",
         "-rtsp_transport",
         "tcp",
+        "-threads",
+        str(ANALYZER_DECODE_THREADS),
     ]
     filter_hwaccel: str | None = None
     if hwaccel_backend == "videotoolbox":
@@ -307,7 +317,7 @@ def build_analyzer_ffmpeg_args(
         videotoolbox_format=videotoolbox_format,
         snapshot_max_width=snapshot_max_width if snapshot_fd is not None else 0,
     )
-    jpeg_pipe = ["-f", "image2pipe", "-vcodec", "mjpeg"]
+    jpeg_pipe = ["-threads", "1", "-f", "image2pipe", "-vcodec", "mjpeg"]
     args.extend(["-i", stream_url])
     if snapshot_fd is None:
         args.extend(["-an", "-vf", video_filter, "-q:v", "4", *jpeg_pipe, "pipe:1"])
@@ -493,6 +503,7 @@ class AiPortService:
         self._detection_idle = asyncio.Event()
         self._detection_idle.set()
         self._wake = asyncio.Event()
+        self._background_tasks: set[asyncio.Task[None]] = set()
         self._auth_limiter = AuthRateLimiter()
         self._peer_gate = ControllerPeerGate(config.controller, "AI Port")
         self._msg_id = 1
@@ -1824,7 +1835,10 @@ class AiPortService:
         )
 
         # Schedule EventFeatureFlagsUpdated + EventAIPortStatus after OnvifStreamControl reply
-        asyncio.create_task(self._emit_camera_ready(cam))
+        ready = asyncio.create_task(self._emit_camera_ready(cam))
+        # The loop only holds a weak reference; an unreferenced task can vanish mid-flight.
+        self._background_tasks.add(ready)
+        ready.add_done_callback(self._background_tasks.discard)
         return {"status": "started", "usedPoints": used_points}
 
     async def _emit_camera_ready(self, cam: PairedCameraState) -> None:
