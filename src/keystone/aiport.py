@@ -67,6 +67,7 @@ from .auth import (
     HTTP_KEEPALIVE_TIMEOUT_S,
     AuthRateLimiter,
     ControllerPeerGate,
+    ControllerSite,
     hash_password_sync,
     matches_controller_hosts,
     verify_credential_sync,
@@ -505,7 +506,7 @@ class AiPortService:
         self._wake = asyncio.Event()
         self._background_tasks: set[asyncio.Task[None]] = set()
         self._auth_limiter = AuthRateLimiter()
-        self._peer_gate = ControllerPeerGate(config.controller, "AI Port")
+        self.peer_gate = ControllerPeerGate(config.controller, "AI Port")
         self._msg_id = 1
         self._clock_offset_ms = 0
         self._pending_time_sync: dict[int, int] = {}
@@ -894,7 +895,7 @@ class AiPortService:
         return False
 
     async def _http_login(self, request: web.Request) -> web.Response:
-        if await self._peer_gate.controller_ips(request.remote, request.path) is None:
+        if await self.peer_gate.controller_ips(request.remote, request.path) is None:
             return web.json_response({"error": "Controller host not allowed"}, status=403)
         try:
             body = await request.json()
@@ -951,7 +952,7 @@ class AiPortService:
 
     async def _http_manage(self, request: web.Request) -> web.Response:
         controller = self.config.controller
-        controller_ips = await self._peer_gate.controller_ips(request.remote, request.path)
+        controller_ips = await self.peer_gate.controller_ips(request.remote, request.path)
         if controller_ips is None:
             return web.json_response({"error": "Controller host not allowed"}, status=403)
 
@@ -1074,10 +1075,13 @@ class AiPortService:
                 sockets = activated_sockets(AIPORT_SOCKET)
             if sockets:
                 for sock in sockets:
-                    await web.SockSite(self._mgmt_runner, sock, ssl_context=self._server_ssl).start()
+                    await ControllerSite(
+                        self._mgmt_runner, self.peer_gate, sock=sock, ssl_context=self._server_ssl
+                    ).start()
             else:
-                await web.TCPSite(
+                await ControllerSite(
                     self._mgmt_runner,
+                    self.peer_gate,
                     host=self.bind_host,
                     port=port,
                     ssl_context=self._server_ssl,

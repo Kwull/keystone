@@ -12,7 +12,7 @@ from aiohttp import web
 
 from .acceleration import acceleration_diagnostics
 from .aiport import AiPortService
-from .auth import HTTP_KEEPALIVE_TIMEOUT_S
+from .auth import HTTP_KEEPALIVE_TIMEOUT_S, ControllerSite
 from .brand import APP_NAME, APP_VERSION
 from .config import Config
 from .control import ControlService, DeviceStateStore
@@ -485,8 +485,9 @@ class KeystoneRuntime:
                 mgmt_app, access_log=None, keepalive_timeout=HTTP_KEEPALIVE_TIMEOUT_S
             )
             await self._mgmt_runner.setup()
-            mgmt_site = web.TCPSite(
+            mgmt_site = ControllerSite(
                 self._mgmt_runner,
+                self.control.peer_gate,
                 host=self.config.device.bind_host,
                 port=self.config.device.mgmt_port,
                 ssl_context=server_ssl,

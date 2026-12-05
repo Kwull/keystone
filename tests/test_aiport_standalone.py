@@ -24,6 +24,7 @@ from keystone import app as app_mod
 from keystone import doctor, macos_cli
 from keystone.aiport import AiPortService, PairedCameraState
 from keystone.app import KeystoneRuntime
+from keystone.auth import ControllerSite
 from keystone.config import CameraContextConfig, Config, load_config
 from keystone.tls import build_server_ssl_context, ensure_device_certificate
 
@@ -245,7 +246,7 @@ async def test_aiport_port_443_conflict_gives_actionable_error_and_non_443_warns
 
     monkeypatch.setattr(aiport_mod, "activated_sockets", lambda _name: [])
     monkeypatch.setattr(
-        web.TCPSite,
+        ControllerSite,
         "start",
         AsyncMock(side_effect=OSError(errno.EADDRINUSE, "Address already in use")),
     )
@@ -266,7 +267,7 @@ async def test_aiport_port_443_conflict_gives_actionable_error_and_non_443_warns
     cfg_alt.aiport.enabled = True
     cfg_alt.aiport.mgmt_port = 8443
     cfg_alt.resolve_defaults()
-    monkeypatch.setattr(web.TCPSite, "start", AsyncMock(return_value=None))
+    monkeypatch.setattr(ControllerSite, "start", AsyncMock(return_value=None))
 
     svc_alt = AiPortService(cfg_alt, expected_fingerprint="0" * 64, detector=_DummyDetector())  # type: ignore[arg-type]
     with caplog.at_level(logging.WARNING, logger="keystone.aiport"):

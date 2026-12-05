@@ -11,9 +11,11 @@ import logging
 import secrets
 import socket
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 from urllib.parse import urlsplit
+
+from aiohttp import web
 
 from .peer_networks import parse_peer_network
 
@@ -304,25 +306,129 @@ class ControllerPeerGate:
         self._controller = controller  # ControllerConfig: host and trusted_peers
         self._device = f"{device} " if device else ""
         self._last_log = float("-inf")
+        # The controller's last resolved addresses, for the synchronous connection check.
+        self._ips: set[str] = set()
 
-    async def controller_ips(self, remote: str | None, path: str) -> set[str] | None:
-        """Return the controller's resolved addresses, or None if ``remote`` is turned away."""
+    async def refresh(self) -> set[str]:
+        self._ips = await asyncio.to_thread(resolve_controller_ips, self._controller.host)
+        return self._ips
+
+    def _admits(self, remote: str | None, ips: set[str], what: str) -> bool:
         controller = self._controller
-        ips = await asyncio.to_thread(resolve_controller_ips, controller.host)
         if is_controller_peer(remote, controller.host, controller.trusted_peers, controller_ips=ips):
-            return ips
+            return True
         now = time.monotonic()
         if now - self._last_log >= _PEER_REJECTION_LOG_INTERVAL_S:
             self._last_log = now
             LOG.warning(
                 "Rejected %s%s from unauthorized peer %s (controller %s, trusted peers %s)",
                 self._device,
-                path,
+                what,
                 remote,
                 controller.host,
                 controller.trusted_peers,
             )
-        return None
+        return False
+
+    async def controller_ips(self, remote: str | None, path: str) -> set[str] | None:
+        """Return the controller's resolved addresses, or None if ``remote`` is turned away."""
+        ips = await self.refresh()
+        return ips if self._admits(remote, ips, path) else None
+
+    def admits_connection(self, remote: str | None) -> bool:
+        """Check a new TCP connection against the controller's last resolved addresses.
+
+        Until a controller host name has resolved there is nothing to compare with, so the
+        connection is let through to the per-request check.
+        """
+        return not self._ips or self._admits(remote, self._ips, "connection")
+
+
+class _PeerFilter(asyncio.Protocol):
+    """Hands a connection to the HTTP protocol only if the peer passes ``admits``."""
+
+    def __init__(self, make: Callable[[], asyncio.Protocol], admits: Callable[[str | None], bool]):
+        self._make = make
+        self._admits = admits
+        self._inner: asyncio.Protocol | None = None
+
+    def connection_made(self, transport: asyncio.BaseTransport) -> None:
+        peer = transport.get_extra_info("peername")
+        if not self._admits(peer[0] if peer else None):
+            transport.abort()  # type: ignore[attr-defined]
+            return
+        self._inner = self._make()
+        self._inner.connection_made(transport)
+
+    def connection_lost(self, exc: Exception | None) -> None:
+        if self._inner is not None:
+            self._inner.connection_lost(exc)
+
+    def data_received(self, data: bytes) -> None:
+        if self._inner is not None:
+            self._inner.data_received(data)
+
+    def eof_received(self) -> bool | None:
+        return self._inner.eof_received() if self._inner is not None else None
+
+    def pause_writing(self) -> None:
+        if self._inner is not None:
+            self._inner.pause_writing()
+
+    def resume_writing(self) -> None:
+        if self._inner is not None:
+            self._inner.resume_writing()
+
+
+class ControllerSite(web.BaseSite):
+    """A management listener that drops connections from anyone but the controller.
+
+    Protect is the only client of the AI Key and AI Port management ports. Closing other
+    connections as they are accepted leaves a LAN device no request parsing, no idle
+    connection slots and no file descriptors to use up. With TLS the check runs once the
+    handshake is done, so a handshake is bounded by a short timeout instead.
+    """
+
+    def __init__(
+        self,
+        runner: web.BaseRunner,
+        gate: ControllerPeerGate,
+        *,
+        host: str | None = None,
+        port: int | None = None,
+        sock: Any = None,
+        ssl_context: Any = None,
+    ) -> None:
+        super().__init__(runner, ssl_context=ssl_context)
+        self._gate = gate
+        self._host = host
+        self._port = port
+        self._sock = sock
+
+    @property
+    def name(self) -> str:
+        scheme = "https" if self._ssl_context else "http"
+        if self._sock is not None:
+            host, port = self._sock.getsockname()[:2]
+        else:
+            host, port = self._host or "0.0.0.0", self._port
+        return f"{scheme}://{host}:{port}"
+
+    async def start(self) -> None:
+        await super().start()
+        await self._gate.refresh()
+        server = self._runner.server
+        assert server is not None
+        options: dict[str, Any] = {"ssl": self._ssl_context, "backlog": self._backlog}
+        if self._ssl_context is not None:
+            options["ssl_handshake_timeout"] = HTTP_KEEPALIVE_TIMEOUT_S
+        if self._sock is not None:
+            options["sock"] = self._sock
+        else:
+            options["host"], options["port"] = self._host, self._port
+        self._server = await asyncio.get_running_loop().create_server(
+            lambda: _PeerFilter(server, self._gate.admits_connection), **options
+        )
 
 
 def matches_controller_hosts(

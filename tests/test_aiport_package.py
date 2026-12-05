@@ -6,6 +6,7 @@ import hashlib
 import math
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -41,6 +42,7 @@ from keystone.aiport_package import (
     preprocess_dfine_image,
 )
 from keystone.app import KeystoneRuntime
+from keystone.auth import ControllerPeerGate
 from keystone.config import Config, EmbeddingsConfig, load_config
 from keystone.embedder import OllamaTextEmbedder
 
@@ -934,6 +936,7 @@ async def test_app_wires_embedder_into_aiport_service(tmp_path: Path, monkeypatc
     class _NoopService:
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             self.recent_events: list[Any] = []
+            self.peer_gate = ControllerPeerGate(SimpleNamespace(host="127.0.0.1", trusted_peers=[]))
 
         async def start(self) -> None:
             return None

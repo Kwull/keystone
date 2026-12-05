@@ -36,6 +36,7 @@ from keystone.aiport_flv import (
     parse_flv_destination,
     redact_credentials,
 )
+from keystone.auth import ControllerSite
 from keystone.config import Config
 from keystone.discovery import build_discovery_response, parse_discovery_query
 from keystone.lpr import PlateDetection
@@ -2346,8 +2347,10 @@ async def test_ui_stream_control_pairs_unifi_camera_from_protect_restream(
     assert "AABBCCDDEE11" not in svc._cameras
 
 
-async def test_aiport_accepts_launchd_socket(tmp_path, monkeypatch):
+@pytest.mark.parametrize("controller", ["127.0.0.1", "192.0.2.10"])
+async def test_aiport_accepts_launchd_socket(tmp_path, monkeypatch, controller):
     cfg = Config(state_dir=tmp_path)
+    cfg.controller.host = controller
     cfg.device.advertise_ip = "127.0.0.1"
     svc = AiPortService(cfg, expected_fingerprint="0" * 64, detector=_FakeDetector())
     monkeypatch.setattr(svc, "_run_loop", AsyncMock())
@@ -2359,8 +2362,13 @@ async def test_aiport_accepts_launchd_socket(tmp_path, monkeypatch):
         await svc.start()
         try:
             async with aiohttp.ClientSession() as session:
-                async with session.get(f"https://127.0.0.1:{port}/", ssl=False) as response:
-                    assert response.status == 404
+                if controller == "127.0.0.1":
+                    async with session.get(f"https://127.0.0.1:{port}/", ssl=False) as response:
+                        assert response.status == 404
+                else:
+                    # Anyone but the controller is disconnected before a request is read.
+                    with pytest.raises(aiohttp.ServerDisconnectedError):
+                        await session.get(f"https://127.0.0.1:{port}/api/info", ssl=False)
         finally:
             await svc.stop()
         assert listener.fileno() == -1
@@ -2372,7 +2380,7 @@ async def test_aiport_macos_privileged_port_reports_launchd_guidance(tmp_path, m
     svc = AiPortService(cfg, expected_fingerprint="0" * 64, detector=_FakeDetector())
     monkeypatch.setattr(aiport, "activated_sockets", lambda name: [])
     monkeypatch.setattr(sys, "platform", "darwin")
-    monkeypatch.setattr(web.TCPSite, "start", AsyncMock(side_effect=PermissionError))
+    monkeypatch.setattr(ControllerSite, "start", AsyncMock(side_effect=PermissionError))
     with pytest.raises(PermissionError, match="macos install-daemons"):
         await svc.start()
     assert not svc._mgmt_runner.sites

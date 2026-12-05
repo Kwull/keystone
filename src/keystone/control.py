@@ -200,7 +200,7 @@ class ControlService:
         self._pg_sync_task: asyncio.Task[None] | None = None
         self._pending_pg_password: str | None = None
         self._auth_limiter = AuthRateLimiter()
-        self._peer_gate = ControllerPeerGate(config.controller)
+        self.peer_gate = ControllerPeerGate(config.controller)
         self._session: aiohttp.ClientSession | None = None
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._time_sync_id: str | None = None
@@ -405,7 +405,7 @@ class ControlService:
 
     async def _http_info(self, request: web.Request) -> web.Response:
         if request.method == "POST":
-            if await self._peer_gate.controller_ips(request.remote, request.path) is None:
+            if await self.peer_gate.controller_ips(request.remote, request.path) is None:
                 return web.json_response({"error": "Controller host not allowed"}, status=403)
             _, err_resp = await self._parse_and_authenticate(request)
             if err_resp is not None:
@@ -416,7 +416,7 @@ class ControlService:
 
     async def _http_adopt(self, request: web.Request) -> web.Response:
         controller = self.config.controller
-        controller_ips = await self._peer_gate.controller_ips(request.remote, request.path)
+        controller_ips = await self.peer_gate.controller_ips(request.remote, request.path)
         if controller_ips is None:
             return web.json_response({"error": "Controller host not allowed"}, status=403)
 
