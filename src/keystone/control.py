@@ -25,11 +25,10 @@ from aiohttp import web
 
 from .auth import (
     AuthRateLimiter,
+    ControllerPeerGate,
     hash_password_sync,
-    is_controller_peer,
     matches_controller_hosts,
     postgres_scram_verifier,
-    resolve_controller_ips,
     verify_credential_sync,
 )
 from .config import Config, generate_unicast_mac, normalize_mac
@@ -201,6 +200,7 @@ class ControlService:
         self._pg_sync_task: asyncio.Task[None] | None = None
         self._pending_pg_password: str | None = None
         self._auth_limiter = AuthRateLimiter()
+        self._peer_gate = ControllerPeerGate(config.controller)
         self._session: aiohttp.ClientSession | None = None
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._time_sync_id: str | None = None
@@ -405,6 +405,8 @@ class ControlService:
 
     async def _http_info(self, request: web.Request) -> web.Response:
         if request.method == "POST":
+            if await self._peer_gate.controller_ips(request.remote, request.path) is None:
+                return web.json_response({"error": "Controller host not allowed"}, status=403)
             _, err_resp = await self._parse_and_authenticate(request)
             if err_resp is not None:
                 return err_resp
@@ -414,17 +416,8 @@ class ControlService:
 
     async def _http_adopt(self, request: web.Request) -> web.Response:
         controller = self.config.controller
-        controller_ips = await asyncio.to_thread(resolve_controller_ips, controller.host)
-        if not is_controller_peer(
-            request.remote, controller.host, controller.trusted_peers, controller_ips=controller_ips
-        ):
-            LOG.warning(
-                "Rejected %s from unauthorized peer %s (controller %s, trusted peers %s)",
-                request.path,
-                request.remote,
-                controller.host,
-                controller.trusted_peers,
-            )
+        controller_ips = await self._peer_gate.controller_ips(request.remote, request.path)
+        if controller_ips is None:
             return web.json_response({"error": "Controller host not allowed"}, status=403)
 
         async with self._lock:
@@ -1234,17 +1227,14 @@ class ControlService:
 
     @staticmethod
     def _password_sync_sql(new_password: str) -> str:
-        """Build the psql script that gives the unifi-protect role the rotated password."""
-        if new_password.isascii() and new_password.isprintable():
-            secret = postgres_scram_verifier(new_password)
-            return f"ALTER ROLE \"unifi-protect\" WITH PASSWORD '{secret}';\n"
-        # SASLprep can rewrite a non-ASCII password, so the server has to derive that verifier
-        # from the plaintext. Doubled quotes are only a complete escape with standard strings.
-        escaped = new_password.replace("'", "''")
-        return (
-            "SET standard_conforming_strings = on;\n"
-            f"ALTER ROLE \"unifi-protect\" WITH PASSWORD '{escaped}';\n"
-        )
+        """Build the psql script that gives the unifi-protect role the rotated password.
+
+        No byte of the password reaches psql: quote doubling is not a complete escape there
+        (a NUL makes psql drop the rest of its 1 KiB read chunk, which can swallow one of the
+        two quotes), and it is not one at all with standard_conforming_strings off.
+        """
+        secret = postgres_scram_verifier(new_password)
+        return f"ALTER ROLE \"unifi-protect\" WITH PASSWORD '{secret}';\n"
 
     async def _sync_postgres_password(self, new_password: str) -> None:
         """Sync rotated Protect device password to PostgreSQL unifi-protect role."""

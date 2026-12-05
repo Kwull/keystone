@@ -7,6 +7,7 @@ import base64
 import hashlib
 import hmac
 import ipaddress
+import logging
 import secrets
 import socket
 import time
@@ -16,6 +17,15 @@ from urllib.parse import urlsplit
 
 from .peer_networks import parse_peer_network
 
+LOG = logging.getLogger(__name__)
+
+# Hashing cost grows with the input (quadratically for SHA-512 crypt), so an unauthenticated
+# caller must not choose its size. Protect's generated credentials are far shorter.
+MAX_CREDENTIAL_BYTES = 1024
+# aiohttp keeps a connection that never sends a request for an hour by default, so a LAN
+# device could hold sockets until Keystone has no file descriptors left for its own work.
+HTTP_KEEPALIVE_TIMEOUT_S = 15.0
+_PEER_REJECTION_LOG_INTERVAL_S = 10.0
 _CRYPT64 = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 _SHA512_CRYPT_DEFAULT_ROUNDS = 5000
 _SHA512_CRYPT_MIN_ROUNDS = 1000
@@ -148,6 +158,8 @@ def postgres_scram_verifier(password: str, *, salt: bytes | None = None) -> str:
 
     The verifier holds only base64 and ``$:`` characters, so it is safe to place in an
     ``ALTER ROLE ... PASSWORD`` literal and keeps the plaintext out of the server's logs.
+    It is derived from the password's UTF-8 bytes as sent, without SASLprep, which is also
+    what Protect's PostgreSQL client hashes when it logs in.
     """
 
     def b64(raw: bytes) -> str:
@@ -187,28 +199,36 @@ def verify_credential_sync(
     """
     if not isinstance(username, str) or not isinstance(password, str):
         return False
+    # compare_digest only takes ASCII strings, so compare the encoded bytes.
+    try:
+        user, secret = username.encode("utf-8"), password.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    if len(user) > MAX_CREDENTIAL_BYTES or len(secret) > MAX_CREDENTIAL_BYTES:
+        return False
 
     if isinstance(stored_cred, dict):
+        stored_user = str(stored_cred.get("username", "")).encode("utf-8")
         if stored_cred.get("scheme") == "sha512-crypt" and stored_cred.get("crypt_hash"):
-            if not hmac.compare_digest(username, str(stored_cred.get("username", ""))):
+            if not hmac.compare_digest(user, stored_user):
                 return False
             return verify_sha512_crypt(password, str(stored_cred["crypt_hash"]))
         if stored_cred.get("salt") and stored_cred.get("hash"):
-            if not hmac.compare_digest(username, str(stored_cred.get("username", ""))):
+            if not hmac.compare_digest(user, stored_user):
                 return False
             try:
                 salt_bytes = bytes.fromhex(str(stored_cred["salt"]))
             except ValueError:
                 return False
-            derived = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt_bytes, 200_000)
+            derived = hashlib.pbkdf2_hmac("sha256", secret, salt_bytes, 200_000)
             return hmac.compare_digest(derived.hex(), str(stored_cred["hash"]))
 
     # Never fall back to factory or config enrollment credentials once adopted.
     if adopted:
         return False
 
-    if hmac.compare_digest(username, config_username) and hmac.compare_digest(
-        password, config_password
+    if hmac.compare_digest(user, config_username.encode("utf-8")) and hmac.compare_digest(
+        secret, config_password.encode("utf-8")
     ):
         return True
     if (
@@ -271,6 +291,38 @@ def is_controller_peer(
         return True
     addr = ipaddress.ip_address(remote_ip)
     return any(addr in parse_peer_network(peer) for peer in trusted_peers)
+
+
+class ControllerPeerGate:
+    """Admits management requests from the controller or a trusted peer only.
+
+    Protect is the sole client of the management ports. Turning every other address away
+    before a body is read or a password is hashed leaves a LAN device nothing to work with.
+    """
+
+    def __init__(self, controller: Any, device: str = "") -> None:
+        self._controller = controller  # ControllerConfig: host and trusted_peers
+        self._device = f"{device} " if device else ""
+        self._last_log = float("-inf")
+
+    async def controller_ips(self, remote: str | None, path: str) -> set[str] | None:
+        """Return the controller's resolved addresses, or None if ``remote`` is turned away."""
+        controller = self._controller
+        ips = await asyncio.to_thread(resolve_controller_ips, controller.host)
+        if is_controller_peer(remote, controller.host, controller.trusted_peers, controller_ips=ips):
+            return ips
+        now = time.monotonic()
+        if now - self._last_log >= _PEER_REJECTION_LOG_INTERVAL_S:
+            self._last_log = now
+            LOG.warning(
+                "Rejected %s%s from unauthorized peer %s (controller %s, trusted peers %s)",
+                self._device,
+                path,
+                remote,
+                controller.host,
+                controller.trusted_peers,
+            )
+        return None
 
 
 def matches_controller_hosts(

@@ -2766,6 +2766,7 @@ async def test_aiport_login_rejects_epoch_change_during_auth(
         return True, 0
 
     monkeypatch.setattr(svc._auth_limiter, "verify_password", stale_verify)
+    monkeypatch.setattr("keystone.auth.is_controller_peer", lambda *a, **kw: True)
     resp = await svc._http_login(req)
     assert resp.status == 409
     assert svc._sessions == {}
@@ -2788,6 +2789,7 @@ async def test_aiport_login_rejects_while_reset_in_progress(
         return True, 0
 
     monkeypatch.setattr(svc._auth_limiter, "verify_password", valid_verify)
+    monkeypatch.setattr("keystone.auth.is_controller_peer", lambda *a, **kw: True)
     svc._resetting = True
     resp = await svc._http_login(req)
     assert resp.status == 409
@@ -3114,6 +3116,7 @@ async def test_port_reset_barrier_held_through_reply(
         return True, 0
 
     monkeypatch.setattr(svc._auth_limiter, "verify_password", valid_verify)
+    monkeypatch.setattr("keystone.auth.is_controller_peer", lambda *a, **kw: True)
     resp = await svc._http_login(req)
     assert resp.status == 409
     assert svc._sessions == {}

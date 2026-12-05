@@ -509,6 +509,7 @@ write_if_changed() { cat >"$1"; }
     unit = (tmp_path / "keystone.service").read_text(encoding="utf-8")
     assert "User=keystone\n" in unit
     assert "NoNewPrivileges=true\n" in unit
+    assert "LimitNOFILE=65536\n" in unit
     if expected == "intel":
         with (REPO / "pyproject.toml").open("rb") as file:
             requirements = tomllib.load(file)["project"]["optional-dependencies"]["openvino"]

@@ -1367,7 +1367,7 @@ async def test_adopt_rejects_epoch_change_during_authentication(
         job_handler=lambda _: None,  # type: ignore[arg-type]
         queue_status=lambda: {},
     )
-    monkeypatch.setattr("keystone.control.is_controller_peer", lambda *a, **kw: True)
+    monkeypatch.setattr("keystone.auth.is_controller_peer", lambda *a, **kw: True)
 
     async def stale_auth(_request: web.Request):
         ctrl._state_epoch += 1
@@ -1396,7 +1396,7 @@ async def test_adopt_rejects_while_reset_in_progress(
         job_handler=lambda _: None,  # type: ignore[arg-type]
         queue_status=lambda: {},
     )
-    monkeypatch.setattr("keystone.control.is_controller_peer", lambda *a, **kw: True)
+    monkeypatch.setattr("keystone.auth.is_controller_peer", lambda *a, **kw: True)
     ctrl._resetting = True
     req = make_mocked_request("POST", "/api/adopt", headers={"Content-Type": "application/json"})
     req.json = lambda: asyncio.sleep(0, result={"username": "ubnt", "password": "ubnt"})  # type: ignore[method-assign]

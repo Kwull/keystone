@@ -510,6 +510,8 @@ Environment="KEYSTONE_DEVICE_POSTGRES_ADMIN_URL=$ADMIN_URL"
 ExecStart=$VENV/bin/keystone run
 Restart=on-failure
 RestartSec=5
+# The default soft limit of 1024 is within reach of one LAN device holding connections open.
+LimitNOFILE=65536
 StateDirectory=keystone
 StateDirectoryMode=0700
 # Binds the AI Port's adoption port, 443, without running as root.

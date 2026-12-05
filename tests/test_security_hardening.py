@@ -13,6 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from aiohttp.test_utils import make_mocked_request
@@ -25,6 +26,7 @@ from keystone.auth import (
     matches_controller_hosts,
     postgres_scram_verifier,
     sha512_crypt,
+    verify_credential_sync,
     verify_sha512_crypt,
 )
 from keystone.config import Config, NotifierConfig
@@ -79,21 +81,99 @@ def test_postgres_scram_verifier_matches_the_rfc7677_exchange():
     assert postgres_scram_verifier("pencil") != postgres_scram_verifier("pencil")
 
 
-def test_postgres_password_sync_never_puts_an_ascii_password_in_sql():
-    password = "x\\'; CREATE ROLE pwned SUPERUSER; --"
-    sql = ControlService._password_sync_sql(password)
+@pytest.mark.parametrize(
+    "password",
+    [
+        "x\\'; CREATE ROLE pwned SUPERUSER; --",
+        "pässword'; DROP ROLE x; --",
+        # psql drops what follows a NUL in its 1 KiB read chunk; here that is one of the
+        # two quotes a doubled-quote escape would rely on.
+        "A" * 979 + "\x00'; CREATE ROLE pwned; --",
+        "line\nbreak\\! id",
+    ],
+)
+def test_postgres_password_sync_never_puts_the_password_in_sql(password: str):
     assert re.fullmatch(
         r"""ALTER ROLE "unifi-protect" WITH PASSWORD 'SCRAM-SHA-256\$4096:[A-Za-z0-9+/=]+"""
         r"""\$[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+';\n""",
-        sql,
+        ControlService._password_sync_sql(password),
     )
 
-    # SASLprep can change a non-ASCII password, so PostgreSQL derives that verifier itself.
-    sql = ControlService._password_sync_sql("pässword'; DROP ROLE x; --")
-    assert sql == (
-        "SET standard_conforming_strings = on;\n"
-        """ALTER ROLE "unifi-protect" WITH PASSWORD 'pässword''; DROP ROLE x; --';\n"""
+
+def test_credential_check_bounds_its_input_and_takes_any_text(monkeypatch: pytest.MonkeyPatch):
+    stored = {
+        "username": "ubnt",
+        "scheme": "sha512-crypt",
+        "crypt_hash": sha512_crypt("secret", "saltsalt"),
+    }
+
+    def check(username: str, password: str, stored_cred: dict | None = stored, **config) -> bool:
+        config = {"config_username": "ubnt", "config_password": "ubnt"} | config
+        return verify_credential_sync(
+            username, password, stored_cred=stored_cred, adopted=stored_cred is not None, **config
+        )
+
+    assert check("ubnt", "secret") is True
+    # compare_digest raises on non-ASCII strings and a lone surrogate cannot be encoded.
+    assert check("ubnté", "secret") is False
+    assert check("ubnt", "\ud800") is False
+    assert check("é", "ubnt", None) is False
+    assert check("üser", "pässword", None, config_username="üser", config_password="pässword")
+
+    # SHA-512 crypt is quadratic in the password, so an oversized one is never hashed.
+    monkeypatch.setattr("keystone.auth.verify_sha512_crypt", Mock(side_effect=AssertionError))
+    assert check("ubnt", "A" * 65_000) is False
+    assert check("u" * 65_000, "secret") is False
+
+
+async def test_only_the_controller_reaches_a_password_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    cfg = Config(state_dir=tmp_path / "state")
+    cfg.controller.host = "192.0.2.10"
+    cfg.device.advertise_ip = "127.0.0.1"
+    cfg.aiport.enabled = True
+    cfg.resolve_defaults()
+    key = ControlService(
+        cfg,
+        DeviceStateStore(cfg.state_dir),
+        client_ssl_context=None,  # type: ignore[arg-type]
+        expected_fingerprint="0" * 64,
+        job_handler=AsyncMock(),
+        queue_status=dict,
     )
+    port = AiPortService(cfg, expected_fingerprint="0" * 64, detector=Mock())
+    verified = Mock(wraps=verify_credential_sync)
+    monkeypatch.setattr("keystone.auth.verify_credential_sync", verified)
+
+    def request(method: str, path: str, remote: str):
+        transport = Mock()
+        transport.get_extra_info.side_effect = lambda name, default=None: (
+            (remote, 54321) if name == "peername" else default
+        )
+        req = make_mocked_request(method, path, transport=transport)
+        req.json = AsyncMock(return_value={"username": "ubnt", "password": "ubnt"})
+        return req
+
+    with caplog.at_level("WARNING", logger="keystone.auth"):
+        for _ in range(3):
+            for handler, path in ((key._http_info, "/api/info"), (port._http_login, "/api/1.2/login")):
+                stranger = request("POST", path, "192.0.2.99")
+                assert (await handler(stranger)).status == 403
+                stranger.json.assert_not_awaited()
+    verified.assert_not_called()
+    # One line per device, not one per request.
+    assert [record.getMessage() for record in caplog.records] == [
+        "Rejected /api/info from unauthorized peer 192.0.2.99 (controller 192.0.2.10, trusted peers [])",
+        "Rejected AI Port /api/1.2/login from unauthorized peer 192.0.2.99 "
+        "(controller 192.0.2.10, trusted peers [])",
+    ]
+
+    # Protect's unauthenticated probe still works from anywhere, and its logins still do.
+    assert (await key._http_info(request("GET", "/api/info", "192.0.2.99"))).status == 200
+    assert (await key._http_info(request("POST", "/api/info", "192.0.2.10"))).status == 200
+    assert (await port._http_login(request("POST", "/api/1.2/login", "192.0.2.10"))).status == 200
+    assert verified.call_count == 2
 
 
 async def test_mqtt_topic_keeps_a_camera_id_to_one_level(monkeypatch: pytest.MonkeyPatch):

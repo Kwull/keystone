@@ -12,6 +12,7 @@ from aiohttp import web
 
 from .acceleration import acceleration_diagnostics
 from .aiport import AiPortService
+from .auth import HTTP_KEEPALIVE_TIMEOUT_S
 from .brand import APP_NAME, APP_VERSION
 from .config import Config
 from .control import ControlService, DeviceStateStore
@@ -480,7 +481,9 @@ class KeystoneRuntime:
 
             # 1. Start HTTPS management API (/api/info, /api/adopt)
             mgmt_app = self.control.create_mgmt_app()
-            self._mgmt_runner = web.AppRunner(mgmt_app, access_log=None)
+            self._mgmt_runner = web.AppRunner(
+                mgmt_app, access_log=None, keepalive_timeout=HTTP_KEEPALIVE_TIMEOUT_S
+            )
             await self._mgmt_runner.setup()
             mgmt_site = web.TCPSite(
                 self._mgmt_runner,
@@ -521,7 +524,9 @@ class KeystoneRuntime:
                 allowed_clients=self.config.web.allowed_clients,
                 allowed_hosts=self.config.web.allowed_hosts,
             )
-            self._web_runner = web.AppRunner(ui_app, access_log=None)
+            self._web_runner = web.AppRunner(
+                ui_app, access_log=None, keepalive_timeout=HTTP_KEEPALIVE_TIMEOUT_S
+            )
             await self._web_runner.setup()
             ui_site = web.TCPSite(
                 self._web_runner,

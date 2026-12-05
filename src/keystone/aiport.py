@@ -64,11 +64,11 @@ from .aiport_detector import (
 from .aiport_flv import FlvStreamRelay, redact_credentials, terminate_process
 from .aiport_package import DFinePackageDetector, PackageCameraState
 from .auth import (
+    HTTP_KEEPALIVE_TIMEOUT_S,
     AuthRateLimiter,
+    ControllerPeerGate,
     hash_password_sync,
-    is_controller_peer,
     matches_controller_hosts,
-    resolve_controller_ips,
     verify_credential_sync,
 )
 from .config import PROTECT_API_PORT, Config
@@ -494,6 +494,7 @@ class AiPortService:
         self._detection_idle.set()
         self._wake = asyncio.Event()
         self._auth_limiter = AuthRateLimiter()
+        self._peer_gate = ControllerPeerGate(config.controller, "AI Port")
         self._msg_id = 1
         self._clock_offset_ms = 0
         self._pending_time_sync: dict[int, int] = {}
@@ -882,6 +883,8 @@ class AiPortService:
         return False
 
     async def _http_login(self, request: web.Request) -> web.Response:
+        if await self._peer_gate.controller_ips(request.remote, request.path) is None:
+            return web.json_response({"error": "Controller host not allowed"}, status=403)
         try:
             body = await request.json()
         except ValueError:
@@ -937,17 +940,8 @@ class AiPortService:
 
     async def _http_manage(self, request: web.Request) -> web.Response:
         controller = self.config.controller
-        controller_ips = await asyncio.to_thread(resolve_controller_ips, controller.host)
-        if not is_controller_peer(
-            request.remote, controller.host, controller.trusted_peers, controller_ips=controller_ips
-        ):
-            LOG.warning(
-                "Rejected AI Port %s from unauthorized peer %s (controller %s, trusted peers %s)",
-                request.path,
-                request.remote,
-                controller.host,
-                controller.trusted_peers,
-            )
+        controller_ips = await self._peer_gate.controller_ips(request.remote, request.path)
+        if controller_ips is None:
             return web.json_response({"error": "Controller host not allowed"}, status=403)
 
         try:
@@ -1051,7 +1045,9 @@ class AiPortService:
 
         # Start HTTPS /api/1.2/* management server
         mgmt_app = self.create_mgmt_app()
-        self._mgmt_runner = web.AppRunner(mgmt_app, access_log=None)
+        self._mgmt_runner = web.AppRunner(
+            mgmt_app, access_log=None, keepalive_timeout=HTTP_KEEPALIVE_TIMEOUT_S
+        )
         await self._mgmt_runner.setup()
         sockets = []
         port = self.config.aiport.mgmt_port
