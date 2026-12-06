@@ -44,7 +44,6 @@ body:
     attributes:
       label: Installation method
       options:
-        - Home Assistant app
         - Docker Compose
         - Proxmox LXC script
         - Unraid (AIO)

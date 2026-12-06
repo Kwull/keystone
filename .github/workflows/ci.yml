@@ -14,18 +14,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  home-assistant-app:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-latest, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - run: docker build --pull -t keystone-ha-smoke home-assistant/keystone
-      - run: bash scripts/smoke-test-home-assistant-app.sh keystone-ha-smoke
-
   compose-setup:
     runs-on: ubuntu-latest
     steps:

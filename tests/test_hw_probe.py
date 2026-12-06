@@ -146,7 +146,7 @@ def test_permissions_allow_rw_checks_the_mode_bits_that_apply(tmp_path, monkeypa
 
 @pytest.mark.parametrize("permitted", [False, True])
 def test_render_node_hint_blames_device_policy_when_permissions_allow(linux_devices, monkeypatch, permitted):
-    # A Home Assistant app without video: true sees the host's render node, and
+    # A container without device access can see the host's render node, and
     # Keystone already has its group, but the container's device cgroup denies it.
     dev, sysfs = linux_devices
     render = _render_node(dev, sysfs, "renderD128", "0x8086")

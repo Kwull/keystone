@@ -2,7 +2,7 @@
 
 **A free, virtual AI Key and AI Port for UniFi Protect.**
 
-> **This is a fork of [seeARMS/keystone](https://github.com/seeARMS/keystone).** The install commands, Compose files and Home Assistant / Unraid templates below install this fork's code and its images under `ghcr.io/kwull/`. Those images exist only after this repository's **Docker** workflow has run on `main` (enable Actions on the fork, then make the three `keystone*` packages public under **Packages**, or `docker login ghcr.io`). Until then, build locally with `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`. Homebrew still installs upstream's tap. See [docs/low-end-hardware.md](docs/low-end-hardware.md) for small hosts.
+> **This is a fork of [seeARMS/keystone](https://github.com/seeARMS/keystone).** The install commands, Compose files and Unraid template below install this fork's code and its images under `ghcr.io/kwull/`. Those images exist only after this repository's **Docker** workflow has run on `main` (enable Actions on the fork, then make the three `keystone*` packages public under **Packages**, or `docker login ghcr.io`). Until then, build locally with `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`. Homebrew still installs upstream's tap. See [docs/low-end-hardware.md](docs/low-end-hardware.md) for small hosts.
 
 **[Website](https://keystone.armstr.ng)** · [Dashboard demo](https://keystone.armstr.ng/demo/) · [Install](#quick-start) · [Turn on features](#after-adopting-in-protect) · [Hardware](#hardware--sizing) · [FAQ](https://keystone.armstr.ng/#faq)
 
@@ -23,7 +23,7 @@ Protect adopts Keystone in **UniFi Protect → UniFi Devices** as a virtual AI K
 
 ## What you get
 
-These defaults describe the sample `config.yaml`. The guided installers prompt for feature choices, and the [Home Assistant OS app](#home-assistant-os) has its own defaults.
+These defaults describe the sample `config.yaml`. The guided installers prompt for feature choices.
 
 - **Plain-English & photo search (Find Anything)** — *on by default*
   Type *"red Tesla today"* or *"person with a backpack last hour"* — or upload a reference photo — right in Protect's native search bar. Works locally on CPU with no extra setup.
@@ -54,18 +54,6 @@ These defaults describe the sample `config.yaml`. The guided installers prompt f
 ## Quick start
 
 Pick the install method that matches your setup. Every method sets up both Keystone and the local search database Protect 7.3+ uses for Find Anything.
-
-### Home Assistant OS
-
-[![Open Keystone in Home Assistant](https://my.home-assistant.io/badges/supervisor_app.svg)](https://my.home-assistant.io/redirect/supervisor_app/?app=9c4d7707_keystone&repository_url=https%3A%2F%2Fgithub.com%2FKwull%2Fkeystone)
-
-1. Open Keystone with the badge and confirm adding the app repository if prompted. You can also add `https://github.com/Kwull/keystone` under **Settings → Apps → Install app → ⋮ → Repositories**.
-2. Select **Keystone** and choose **Install**. In **Configuration**, enter your Protect console's IPv4 address and optionally configure a vision endpoint for event descriptions. Review the [feature switches and model terms](home-assistant/keystone/DOCS.md#feature-switches), then save and start the app.
-3. In **UniFi Protect → UniFi Devices**, adopt the **AI Key** at your Home Assistant host's LAN address and follow the [Find Anything setup](#after-adopting-in-protect).
-
-Install updates from **Settings → Apps → Keystone**. Home Assistant keeps Keystone's settings, adoption state and search database across updates. See the [app documentation](home-assistant/keystone/DOCS.md) for hardware sizing, port conflicts and troubleshooting.
-
-If you use **Home Assistant Container**, run Keystone alongside it with [Docker Compose](#docker-compose).
 
 ### Docker Compose
 
@@ -223,7 +211,7 @@ For Find Anything search on Protect 7.3+ without Docker Compose, install Postgre
 
 Open **UniFi Protect → UniFi Devices** and adopt the discovered **AI Key**. Initial credentials are `ubnt` / `ubnt` and Protect rotates them automatically on adoption.
 
-The **Home Assistant OS app** starts with Speech-to-Text, License Plate Recognition, Enhance Face, Face Recognition and AI Port enabled. Use its [Configuration switches](home-assistant/keystone/DOCS.md#feature-switches) to manage them. The table below shows the defaults for `config.yaml`. Event descriptions require a vision server (Ollama or an API).
+The table below shows the defaults for `config.yaml`. Event descriptions require a vision server (Ollama or an API).
 
 | Feature | Default | Turn on in `config.yaml` | Turn on in UniFi Protect |
 | --- | --- | --- | --- |
@@ -474,7 +462,7 @@ Off by default so existing installs don't kick off a multi-hour backfill unexpec
 
 On compatible Intel GPUs (such as Alder Lake, Raptor Lake, N100, Core Ultra, or Arc), Keystone can offload supported ONNX models to OpenVINO and AI Port video decode to VA-API.
 
-The [Home Assistant OS app](#home-assistant-os) uses the Intel image on amd64 and gets GPU access without extra setup. The amd64 Intel images for Docker Compose and [Unraid](#unraid) also bundle Intel’s legacy compute drivers for Gen8, Gen9, and Gen11 graphics. A community member [ran seven Keystone ONNX models on a Coffee Lake UHD 630](https://github.com/seeARMS/keystone/issues/126) with these drivers. The legacy drivers ship in `:latest-intel` from v0.1.7. See [Intel’s legacy platform matrix](https://github.com/intel/compute-runtime/blob/master/documentation/LEGACY_PLATFORMS.md) for driver coverage and the [native installer guidance](#proxmox-lxc-debian-or-ubuntu) for Linux and Proxmox hosts outside Docker.
+The amd64 Intel images for Docker Compose and [Unraid](#unraid) also bundle Intel’s legacy compute drivers for Gen8, Gen9, and Gen11 graphics. A community member [ran seven Keystone ONNX models on a Coffee Lake UHD 630](https://github.com/seeARMS/keystone/issues/126) with these drivers. The legacy drivers ship in `:latest-intel` from v0.1.7. See [Intel’s legacy platform matrix](https://github.com/intel/compute-runtime/blob/master/documentation/LEGACY_PLATFORMS.md) for driver coverage and the [native installer guidance](#proxmox-lxc-debian-or-ubuntu) for Linux and Proxmox hosts outside Docker.
 
 For **Docker Compose**, run these commands in your Keystone Compose directory on a Linux amd64 host with a `/dev/dri/renderD*` device. Use the current setup script so it can record the render device's owning group as `KEYSTONE_RENDER_GID` in `.env`.
 
@@ -646,7 +634,7 @@ By default Keystone starts with the caption budget. If reasoning exhausts it bef
 
 ### Security defaults
 
-- **Dashboard**: Binds to `127.0.0.1:8088` by default so captions and metadata are not exposed unauthenticated on the LAN. Set `web.bind_host: 0.0.0.0` (or `KEYSTONE_WEB_BIND_HOST`) only on a trusted management network or behind an authenticating reverse proxy. To limit who can open it, list client IPs or CIDRs in `web.allowed_clients` (or comma-separated in `KEYSTONE_WEB_ALLOWED_CLIENTS`); other clients get `403` everywhere except `/healthz`. Keystone checks the connecting address, so behind a reverse proxy list the proxy and restrict browsers at the proxy. The Home Assistant app uses this to serve the dashboard only through Ingress. The dashboard answers requests addressed to an IP address, `localhost`, a single-label name or a private suffix such as `.local`. A request for any other host name gets `403`, so a web page that points its own domain at Keystone's address (DNS rebinding) cannot read it. If you open the dashboard through a reverse proxy with a public name, list that name in `web.allowed_hosts` (or `KEYSTONE_WEB_ALLOWED_HOSTS`); `*` allows any name. The page is fully self-contained (no CDN or remote fonts) and is served with a hash-pinned Content-Security-Policy that only allows its own scripts and same-origin API calls.
+- **Dashboard**: Binds to `127.0.0.1:8088` by default so captions and metadata are not exposed unauthenticated on the LAN. Set `web.bind_host: 0.0.0.0` (or `KEYSTONE_WEB_BIND_HOST`) only on a trusted management network or behind an authenticating reverse proxy. To limit who can open it, list client IPs or CIDRs in `web.allowed_clients` (or comma-separated in `KEYSTONE_WEB_ALLOWED_CLIENTS`); other clients get `403` everywhere except `/healthz`. Keystone checks the connecting address, so behind a reverse proxy list the proxy and restrict browsers at the proxy. The dashboard answers requests addressed to an IP address, `localhost`, a single-label name or a private suffix such as `.local`. A request for any other host name gets `403`, so a web page that points its own domain at Keystone's address (DNS rebinding) cannot read it. If you open the dashboard through a reverse proxy with a public name, list that name in `web.allowed_hosts` (or `KEYSTONE_WEB_ALLOWED_HOSTS`); `*` allows any name. The page is fully self-contained (no CDN or remote fonts) and is served with a hash-pinned Content-Security-Policy that only allows its own scripts and same-origin API calls.
 - **TLS pinning**: Controller control/media (`:7442`/`:7444`), search (`:7443`), and encrypted FLV relays enforce exact leaf SHA-256 pins (TOFU by default, or pre-verified via `keystone trust --pin --control-fingerprint ...`).
 - **Enrollment credentials**: Setting a custom `device.password` or `aiport.password` disables factory `ubnt`/`ui` fallbacks. Protect rotates credentials on adoption, after which Keystone rejects factory credentials. Password verification runs off the event loop with per-IP backoff.
 - **Adoption sources**: The AI Key (`8080`) and AI Port (`443`) management ports close every connection that does not come from `controller.host` or `controller.trusted_peers`, before any request is read. Keystone accepts adoption requests from `controller.host` by default. Opt in to additional source IPs or CIDRs with `controller.trusted_peers` (YAML list or comma-separated string) or `KEYSTONE_CONTROLLER_TRUSTED_PEERS`. Wildcard `/0` networks are rejected. Adoption still requires the configured controller in the payload. `install.sh`, `keystone macos setup`, and `keystone-aio` also allow these sources in `pg_hba.conf`. For other PostgreSQL setups, place any additional source rules before the relevant rejection rules in `pg_hba.conf`.

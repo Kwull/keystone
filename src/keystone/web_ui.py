@@ -225,7 +225,7 @@ def _content_security_policy() -> str:
         "img-src 'self' data:; "
         "font-src data:; "
         "connect-src 'self'; "
-        # Home Assistant Ingress frames the page from the same origin.
+        # A same-origin proxy may frame the page; other sites may not.
         "base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
     )
 
